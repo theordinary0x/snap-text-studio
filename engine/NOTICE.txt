@@ -1,0 +1,6 @@
+PP-OCRv4 detection, recognition and dictionary (Apache-2.0)
+https://github.com/PaddlePaddle/PaddleOCR
+ONNX conversion from https://github.com/RapidAI/RapidOCR
+eSearch-OCR 8.5.2 (Apache-2.0) https://github.com/xushengfeng/eSearch-OCR
+ONNX Runtime Web 1.22.0 (MIT) https://github.com/microsoft/onnxruntime
+See Apache-2.0.txt, onnx-LICENSE and onnx-ThirdPartyNotices.txt.

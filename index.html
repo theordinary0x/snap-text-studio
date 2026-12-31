@@ -1,0 +1,830 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f4f4f5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2.5' y='2.5' width='19' height='19' rx='5' fill='%23121216'/%3E%3Cpath d='M7 8h10M12 8v9M9.5 17h5'/%3E%3C/svg%3E">
+  <title>Snap Text Studio — 截图改字工坊</title>
+  <link rel="stylesheet" href="./static/css/app.css?v=studio3">
+  <link rel="stylesheet" href="./static/css/workspace.css?v=studio3">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 7V4h16v3"></path>
+            <path d="M9 20h6"></path>
+            <path d="M12 4v16"></path>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <h1>Snap Text</h1>
+          <span class="brand-sub">Studio</span>
+        </div>
+      </div>
+
+      <div class="toolbar-divider" aria-hidden="true"></div>
+
+      <div class="toolbar-group" role="toolbar" aria-label="文件与识别">
+        <input id="image-file-input" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" class="visually-hidden">
+        <button id="btn-upload-image" type="button" class="btn btn-secondary" aria-label="打开图片">
+          <svg class="ui-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="17 8 12 3 7 8"></polyline>
+            <line x1="12" x2="12" y1="3" y2="15"></line>
+          </svg>
+          <span>打开图片</span>
+        </button>
+        <button id="btn-rerun-ocr" type="button" class="btn btn-ghost" disabled title="使用当前阈值重新识别文字" aria-label="重新 OCR">
+          <svg class="ui-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 7V5a2 2 0 0 1 2-2h2"></path>
+            <path d="M17 3h2a2 2 0 0 1 2 2v2"></path>
+            <path d="M21 17v2a2 2 0 0 1-2 2h-2"></path>
+            <path d="M7 21H5a2 2 0 0 1-2-2v-2"></path>
+            <path d="M7 8h8"></path>
+            <path d="M7 12h10"></path>
+            <path d="M7 16h6"></path>
+          </svg>
+          <span>重新 OCR</span>
+        </button>
+      </div>
+
+      <div class="toolbar-divider" aria-hidden="true"></div>
+
+      <fieldset class="tool-switcher" aria-label="画布工具">
+        <legend class="visually-hidden">画布工具</legend>
+        <label class="tool-chip" title="选择与移动 (V)">
+          <input type="radio" name="canvas-tool" value="select" checked class="visually-hidden">
+          <svg class="ui-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m4 4 7.07 17 2.51-7.39L21 11.07z"></path>
+          </svg>
+          <span>选择 <kbd>V</kbd></span>
+        </label>
+        <label class="tool-chip" title="手动框选新文字区 (R)">
+          <input type="radio" name="canvas-tool" value="box" class="visually-hidden">
+          <svg class="ui-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 3a2 2 0 0 0-2 2"></path>
+            <path d="M19 3a2 2 0 0 1 2 2"></path>
+            <path d="M21 19a2 2 0 0 1-2 2"></path>
+            <path d="M5 21a2 2 0 0 1-2-2"></path>
+            <path d="M9 3h6"></path>
+            <path d="M9 21h6"></path>
+            <path d="M3 9v6"></path>
+            <path d="M21 9v6"></path>
+          </svg>
+          <span>框选 <kbd>R</kbd></span>
+        </label>
+        <label class="tool-chip" title="吸管取色 (I)">
+          <input type="radio" name="canvas-tool" value="eyedropper" class="visually-hidden">
+          <svg class="ui-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m2 22 1-1h3l9-9"></path>
+            <path d="M3 21v-3l9-9"></path>
+            <path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"></path>
+          </svg>
+          <span>吸管 <kbd>I</kbd></span>
+        </label>
+      </fieldset>
+
+      <div class="toolbar-group" role="toolbar" aria-label="历史记录">
+        <button id="btn-undo" type="button" class="btn btn-ghost btn-icon" aria-label="撤销 (Ctrl+Z)" title="撤销 (Ctrl+Z)" disabled>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path></svg>
+        </button>
+        <button id="btn-redo" type="button" class="btn btn-ghost btn-icon" aria-label="重做 (Ctrl+Y)" title="重做 (Ctrl+Y)" disabled>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"></path><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"></path></svg>
+        </button>
+      </div>
+
+      <div class="toolbar-divider" aria-hidden="true"></div>
+
+      <div class="toolbar-group" role="toolbar" aria-label="视图与对比">
+        <button id="btn-preview" type="button" class="btn btn-ghost btn-icon" aria-label="无框预览" aria-pressed="false" aria-keyshortcuts="H" title="无框预览 (H)" disabled>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"></path>
+            <circle cx="12" cy="12" r="3"></circle>
+          </svg>
+        </button>
+        <button id="btn-compare" aria-label="对比原图" type="button" class="btn btn-ghost" aria-pressed="false" disabled title="切换或按住空格对比原图">
+          <svg class="ui-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"></circle>
+            <path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" stroke="none"></path>
+          </svg>
+          <span>对比原图</span>
+        </button>
+        <button id="btn-split-view" type="button" class="btn btn-ghost" aria-pressed="false" disabled title="分屏滑块对比原图与修改结果" aria-label="分屏">
+          <svg class="ui-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect width="18" height="18" x="3" y="3" rx="2"></rect>
+            <path d="M12 3v18"></path>
+          </svg>
+          <span>分屏</span>
+        </button>
+        <div class="zoom-stepper">
+          <button id="btn-zoom-out" type="button" class="btn btn-ghost btn-icon" aria-label="缩小" title="缩小 (Ctrl+-)" disabled>
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"></path></svg>
+          </button>
+          <button id="btn-zoom-reset" type="button" class="btn btn-ghost zoom-readout" popovertarget="zoom-menu" aria-label="缩放比例菜单" title="缩放预设 (Ctrl+0 适应)" disabled>100%</button>
+          <button id="btn-zoom-in" type="button" class="btn btn-ghost btn-icon" aria-label="放大" title="放大 (Ctrl+=)" disabled>
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="topbar-end">
+        <span class="privacy-note">图片留在浏览器内</span>
+        <button id="btn-open-fonts" aria-label="字体库" type="button" class="btn btn-ghost">
+          <svg class="ui-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="4 7 4 4 20 4 20 7"></polyline>
+            <line x1="9" x2="15" y1="20" y2="20"></line>
+            <line x1="12" x2="12" y1="4" y2="20"></line>
+          </svg>
+          <span>字体库</span>
+        </button>
+        <button id="btn-open-help" type="button" class="btn btn-ghost btn-icon" aria-label="快捷键说明" title="快捷键说明">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"></circle>
+            <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
+            <path d="M12 17h.01"></path>
+          </svg>
+        </button>
+        <button id="btn-open-export" aria-label="导出图片" type="button" class="btn btn-primary" disabled>
+          <svg class="ui-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" x2="12" y1="15" y2="3"></line>
+          </svg>
+          <span>导出图片</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <nav class="panel-nav" aria-label="工作区">
+        <button class="btn btn-ghost" data-pane="layers" aria-controls="layer-panel" aria-expanded="false">图层</button>
+        <button class="btn btn-ghost" data-pane="canvas" aria-pressed="true">画布</button>
+        <button class="btn btn-ghost" data-pane="props" aria-controls="prop-panel" aria-expanded="false">属性</button>
+      </nav>
+      <aside id="layer-panel" class="panel panel-left" aria-label="文字图层列表">
+        <div class="panel-header">
+          <h2><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5-10-5ZM3 12l9 4.5 9-4.5M3 16l9 4.5 9-4.5"></path></svg>文字图层</h2>
+          <span id="layer-count-badge" class="badge">0</span>
+        </div>
+
+        <search class="layer-search-box">
+          <form id="layer-filter-form" action="#" method="GET">
+            <label for="layer-search-input" class="visually-hidden">搜索文字图层</label>
+            <div class="search-field">
+              <svg class="search-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7"></circle>
+                <path d="m21 21-4.3-4.3"></path>
+              </svg>
+              <input id="layer-search-input" type="search" placeholder="筛选识别文字…" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="filter-pills" role="group" aria-label="图层状态筛选">
+              <button type="button" class="pill is-active" data-filter="all" aria-pressed="true">全部</button>
+              <button type="button" class="pill" data-filter="enabled" aria-pressed="false">已修改</button>
+              <button type="button" class="pill" data-filter="manual" aria-pressed="false">手动框</button>
+            </div>
+          </form>
+        </search>
+
+        <div class="layer-actions">
+          <button id="btn-add-box-mode" type="button" class="btn btn-secondary btn-sm" disabled aria-label="新建框">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
+            <span>新建框</span>
+          </button>
+          <button id="btn-split-layer" type="button" class="btn btn-ghost btn-sm" disabled title="按空格或数字/中文边界拆分选中框" aria-label="拆分">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M20 4 8.12 15.88"></path><path d="M14.47 14.48 20 20"></path><path d="M8.12 8.12 12 12"></path></svg>
+            <span>拆分</span>
+          </button>
+          <button id="btn-merge-layers" type="button" class="btn btn-ghost btn-sm" disabled title="按住 Shift 多选图层后合并" aria-label="合并">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="8" x="3" y="3" rx="2"></rect><path d="M7 11v4a2 2 0 0 0 2 2h4"></path><rect width="8" height="8" x="13" y="13" rx="2"></rect></svg>
+            <span>合并</span>
+          </button>
+        </div>
+
+        <div id="layer-list-container" class="panel-scroll">
+          <ul id="layer-list" class="layer-list" role="listbox" aria-label="图层列表" aria-multiselectable="true"></ul>
+          <p id="layer-empty-hint" class="muted-hint">打开图片后，自动识别的文字框会列在这里。</p>
+        </div>
+
+        <footer class="panel-footer">
+          <button id="btn-reset-all" type="button" class="btn btn-ghost btn-sm" disabled aria-label="还原所有修改">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path></svg>
+            <span>还原所有修改</span>
+          </button>
+        </footer>
+      </aside>
+
+      <main id="canvas-stage" class="stage" tabindex="-1">
+        <canvas id="editor-canvas" class="editor-canvas" aria-label="图片编辑画布"></canvas>
+
+        <div id="empty-state" class="empty-state">
+          <div class="drop-card spotlight-card">
+            <svg class="sample-art" viewBox="0 0 220 132" fill="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="sky" x2="0" y2="1">
+                  <stop stop-color="#74747f"/><stop offset="1" stop-color="#28282f"/>
+                </linearGradient>
+                <clipPath id="photo"><rect width="124" height="90" rx="12"/></clipPath>
+              </defs>
+              <g class="photo-tile" transform="translate(28 28) rotate(-12 62 45)">
+                <g clip-path="url(#photo)">
+                  <rect width="124" height="90" fill="url(#sky)"/>
+                  <circle cx="33" cy="26" r="12" fill="#eeeef2"/>
+                  <path d="M0 76L54 27L124 81V90H0" fill="#a5a5ae"/>
+                  <path d="M0 44L56 78L96 44L124 69V90H0" fill="#484850"/>
+                  <path d="M0 58L50 79L124 54V90H0" fill="#25252a"/>
+                </g>
+                <rect width="124" height="90" rx="12" stroke="#ffffff" stroke-opacity=".42"/>
+              </g>
+              <g class="type-tile">
+                <rect x="85" y="17" width="108" height="88" rx="14" fill="#16161a" fill-opacity=".94" stroke="#65656b"/>
+                <path d="M101 32H177V90H101Z" stroke="#bcbcc4" stroke-dasharray="3 3"/>
+                <path fill="white" d="M98 29h6v6h-6zM174 29h6v6h-6zM98 87h6v6h-6zM174 87h6v6h-6z"/>
+                <text x="139" y="77" text-anchor="middle" fill="#fff" font-family="Georgia,serif" font-size="48">Aa</text>
+                <path d="M163 78L190 92L179 95L175 107Z" fill="white" stroke="#111" stroke-width="1.8" stroke-linejoin="round"/>
+              </g>
+            </svg>
+            <h2>拖入图片，修改文字</h2>
+            <p>也可以按 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴截图</p>
+            <div class="drop-actions">
+              <button id="btn-drop-upload" type="button" class="btn btn-primary btn-lg">选择图片</button>
+              <button id="btn-load-demo" type="button" class="btn btn-secondary btn-lg">试用示例</button>
+            </div>
+            <div class="drop-toggles">
+              <label class="switch-row switch-compact">
+                <input id="chk-auto-ocr" type="checkbox" class="ui-switch" role="switch" checked>
+                <span>自动识别文字</span>
+              </label>
+              <label class="switch-row switch-compact">
+                <input id="chk-split-mixed" type="checkbox" class="ui-switch" role="switch" checked>
+                <span>分开数字与中文</span>
+              </label>
+            </div>
+            <p class="drop-meta">图片在浏览器内处理 · 首次识别需加载约 27 MB</p>
+          </div>
+        </div>
+
+        <div id="drag-overlay" class="drag-overlay" hidden>
+          <div class="drag-overlay-inner">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" x2="12" y1="3" y2="15"></line>
+            </svg>
+            <span>释放以加载图片</span>
+          </div>
+        </div>
+
+        <div id="compare-pill" class="stage-pill" hidden>正在对比原图 · 松开空格恢复</div>
+        <div id="eyedropper-pill" class="stage-pill" hidden>吸管模式：点击画布取色（<span id="eyedropper-target-label">文字颜色</span>）· 按 Esc 取消</div>
+
+        <div id="split-handle" class="split-handle" hidden role="slider" aria-label="分屏对比位置" aria-valuemin="2" aria-valuemax="98" aria-valuenow="50" tabindex="0">
+          <span class="split-tag split-tag-left" aria-hidden="true">原图</span>
+          <span class="split-tag split-tag-right" aria-hidden="true">效果</span>
+          <span class="split-grip" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m8 6-6 6 6 6"></path>
+              <path d="m16 6 6 6-6 6"></path>
+            </svg>
+          </span>
+        </div>
+
+        <div id="status-bar" class="status-bar">
+          <span id="preview-label" hidden>无框预览</span>
+          <span id="status-image-info">未加载图片</span>
+          <span id="status-cursor-info" class="status-mono"></span>
+          <span class="status-font-wrap">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="status-font-info">字体加载中…</span>
+          </span>
+        </div>
+      </main>
+
+      <aside id="prop-panel" class="panel panel-right" aria-label="属性检查器">
+        <div class="panel-header">
+          <h2><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h5m5 0h8M3 17h9m5 0h4M13 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0ZM17 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z"></path></svg>图层属性</h2>
+          <span id="inspector-layer-tag" class="badge badge-muted">未选中</span>
+        </div>
+
+        <div id="inspector-empty" class="panel-scroll inspector-empty">
+          <section class="inspector-section">
+            <h3>快速上手</h3>
+            <ol class="hint-list">
+              <li>双击画布上的文字，直接输入替换内容。</li>
+              <li>用「拆分」分别调整数字和单位的字体。</li>
+              <li>漏识别时，按 <kbd>R</kbd> 拖出文字框。</li>
+              <li>滚轮缩放，中键或 <kbd>Alt</kbd>+拖拽平移画布；按住 <kbd>Space</kbd> 对比原图。</li>
+            </ol>
+          </section>
+
+          <section class="inspector-section">
+            <h3>OCR 设置</h3>
+            <div class="control-row">
+              <label for="ocr-confidence-range">识别置信度阈值</label>
+              <output id="ocr-confidence-out" for="ocr-confidence-range">0.35</output>
+            </div>
+            <input id="ocr-confidence-range" type="range" min="0.1" max="0.9" step="0.05" value="0.35">
+            <p class="field-hint">降低阈值可找回浅色小字或数字，调整后点「重新 OCR」。</p>
+            <label class="switch-row switch-compact">
+              <input id="chk-split-mixed-inspector" type="checkbox" class="ui-switch" role="switch" checked>
+              <span>自动分开识别数字与中文（如 241 / 千卡）</span>
+            </label>
+          </section>
+        </div>
+
+        <div id="inspector-body" class="panel-scroll" hidden>
+          <section class="inspector-section inspector-top-actions">
+            <div class="section-head">
+              <label for="prop-text" class="field-label">替换文字</label>
+              <label class="switch-row switch-compact">
+                <input id="prop-enabled" type="checkbox" class="ui-switch" role="switch">
+                <span>启用替换</span>
+              </label>
+            </div>
+            <textarea id="prop-text" rows="2" placeholder="输入新的文字…" spellcheck="false"></textarea>
+            <div class="origin-row">
+              <p id="prop-original-text" class="field-hint"></p>
+              <button type="button" id="btn-rematch" class="link-btn" aria-haspopup="dialog"
+                      title="校正原图文字，重新匹配字体和位置">校正原文</button>
+            </div>
+            <div class="layer-tools" role="group" aria-label="图层操作">
+              <button id="btn-copy-style" type="button" class="btn btn-ghost" aria-label="复制样式" title="复制样式 (Ctrl+Alt+C)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3h13v6H4zM17 6h3v7h-9v3M9 16h4v5H9z"></path></svg></button>
+              <button id="btn-paste-style" type="button" class="btn btn-ghost" aria-label="粘贴样式" title="粘贴样式 (Ctrl+Alt+V)" disabled><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5H5v16h14V5h-4M9 3h6v4H9zM9 12h6M9 16h4"></path></svg></button>
+              <button id="btn-duplicate-layer" type="button" class="btn btn-ghost" aria-label="克隆图层" title="克隆图层 (Ctrl+D)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 15V4a1 1 0 0 1 1-1h11M9 8h11a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1ZM11.5 14.5h6m-3-3v6"></path></svg></button>
+              <button id="btn-split-layer-right" type="button" class="btn btn-ghost" aria-label="拆分文字" title="拆分文字"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5H3v14h5M16 5h5v14h-5M12 3v3m0 4v4m0 4v3"></path></svg></button>
+              <button id="btn-revert-layer" type="button" class="btn btn-ghost" aria-label="还原原字" title="还原原字"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5v6h6m-6 0a9 9 0 1 1 2.2 7"></path></svg></button>
+              <button id="btn-delete-layer" type="button" class="btn btn-danger-ghost" aria-label="删除图层" title="删除图层 (Delete)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"></path></svg></button>
+            </div>
+          </section>
+
+          <details class="inspector-details" open>
+            <summary class="inspector-summary">
+              <span>字体与排版</span>
+              <svg class="summary-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            </summary>
+            <div class="inspector-details-body">
+              <div class="preset-strip" role="group" aria-label="快捷排版预设">
+                <button type="button" class="preset-chip" data-preset="condensed">窄体数字</button>
+                <button type="button" class="preset-chip" data-preset="sans">黑体单位</button>
+                <button type="button" class="preset-chip" data-preset="serif">宋体标题</button>
+                <button type="button" class="preset-chip" data-preset="italicGray">斜体灰标</button>
+                <button type="button" class="preset-chip" data-preset="mapHalo">地图白边</button>
+              </div>
+
+              <div class="section-head">
+                <label for="prop-font-search" class="field-label">字体选择</label>
+                <button id="btn-quick-upload-font" type="button" class="link-btn">＋ 导入字体</button>
+              </div>
+
+              <div class="field-stack">
+                <div class="font-picker-wrap">
+                  <button id="prop-font-button" type="button" class="font-picker-btn" aria-expanded="false" aria-controls="font-picker-panel">
+                    <span id="prop-font-current-name">默认字体</span>
+                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+                  </button>
+                  <div id="font-picker-panel" class="font-picker-panel" hidden>
+                    <div class="search-field">
+                      <svg class="search-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="7"></circle>
+                        <path d="m21 21-4.3-4.3"></path>
+                      </svg>
+                      <input id="prop-font-search" type="search" placeholder="搜索字体名或中文名…" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div id="font-cat-pills" class="filter-pills">
+                      <button type="button" class="pill is-active" data-cat="recommended" aria-pressed="true">推荐</button>
+                      <button type="button" class="pill" data-cat="all" aria-pressed="false">全部</button>
+                      <button type="button" class="pill" data-cat="condensed" aria-pressed="false">窄体</button>
+                      <button type="button" class="pill" data-cat="sans" aria-pressed="false">黑体</button>
+                      <button type="button" class="pill" data-cat="serif" aria-pressed="false">宋体</button>
+                      <button type="button" class="pill" data-cat="display" aria-pressed="false">创意</button>
+                      <button type="button" class="pill" data-cat="mono" aria-pressed="false">等宽</button>
+                      <button type="button" class="pill" data-cat="custom" aria-pressed="false">我的</button>
+                    </div>
+                    <div id="font-script-pills" class="filter-pills">
+                      <button type="button" class="pill is-active" data-script="all" aria-pressed="true">全部语言</button>
+                      <button type="button" class="pill" data-script="cjk" aria-pressed="false">含中文</button>
+                      <button type="button" class="pill" data-script="latin" aria-pressed="false">数字/英文</button>
+                    </div>
+                    <ul id="font-picker-list" class="font-picker-list" role="listbox" aria-label="可用字体列表"></ul>
+                  </div>
+                </div>
+                <p id="prop-style-hint" class="field-hint"></p>
+              </div>
+
+              <div class="slider-field">
+                <div class="control-row">
+                  <label for="prop-font-size">字号 (px)</label>
+                  <input id="prop-font-size-num" type="number" min="6" max="400" step="0.5" class="num-input" aria-label="字号数值">
+                </div>
+                <input id="prop-font-size" type="range" min="8" max="200" step="0.5" value="24">
+              </div>
+
+              <div class="slider-field">
+                <div class="control-row">
+                  <label for="prop-font-weight">字重</label>
+                  <input id="prop-font-weight-num" type="number" min="100" max="900" step="50" class="num-input" aria-label="字重数值">
+                </div>
+                <input id="prop-font-weight" type="range" min="100" max="900" step="50" value="400">
+              </div>
+
+              <div class="slider-field">
+                <div class="control-row">
+                  <label for="prop-scale-x">字宽 / 紧凑 (%)</label>
+                  <div class="control-row-end">
+                    <button id="btn-fit-orig-width" type="button" class="link-btn" title="根据原图识别宽度自动匹配字宽比例">适配原宽</button>
+                    <input id="prop-scale-x-num" type="number" min="40" max="200" step="1" class="num-input" aria-label="字宽百分比">
+                  </div>
+                </div>
+                <input id="prop-scale-x" type="range" min="50" max="160" step="1" value="100">
+              </div>
+
+              <div class="slider-field">
+                <div class="control-row">
+                  <label for="prop-slant">斜体倾角 (°)</label>
+                  <input id="prop-slant-num" type="number" min="-30" max="30" step="0.5" class="num-input" aria-label="斜体角度">
+                </div>
+                <input id="prop-slant" type="range" min="-20" max="20" step="0.5" value="0">
+              </div>
+
+              <div class="slider-field">
+                <div class="control-row">
+                  <label for="prop-letter-spacing">字间距 (px)</label>
+                  <input id="prop-letter-spacing-num" type="number" min="-20" max="50" step="0.5" class="num-input" aria-label="字间距数值">
+                </div>
+                <input id="prop-letter-spacing" type="range" min="-8" max="24" step="0.5" value="0">
+              </div>
+
+              <div class="grid-2">
+                <div class="field-stack">
+                  <label for="prop-line-height">行高</label>
+                  <input id="prop-line-height" type="number" min="0.7" max="3.0" step="0.05" class="num-input num-full">
+                </div>
+                <div class="field-stack">
+                  <label for="prop-angle">旋转 (°)</label>
+                  <input id="prop-angle" type="number" min="-180" max="180" step="0.5" class="num-input num-full">
+                </div>
+              </div>
+
+              <div class="grid-2">
+                <div class="field-stack">
+                  <span class="field-label">水平对齐</span>
+                  <div class="seg-row" role="group" aria-label="水平对齐">
+                    <button type="button" class="seg-btn" data-align="left" aria-pressed="false">左</button>
+                    <button type="button" class="seg-btn" data-align="center" aria-pressed="false">中</button>
+                    <button type="button" class="seg-btn" data-align="right" aria-pressed="false">右</button>
+                  </div>
+                </div>
+                <div class="field-stack">
+                  <span class="field-label">垂直对齐</span>
+                  <div class="seg-row" role="group" aria-label="垂直对齐">
+                    <button type="button" class="seg-btn" data-valign="top" aria-pressed="false">上</button>
+                    <button type="button" class="seg-btn" data-valign="middle" aria-pressed="false">中</button>
+                    <button type="button" class="seg-btn" data-valign="bottom" aria-pressed="false">下</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="checkbox-pair">
+                <label class="switch-row switch-compact">
+                  <input id="prop-native-italic" type="checkbox" class="ui-switch" role="switch">
+                  <span>原生斜体</span>
+                </label>
+                <label class="switch-row switch-compact">
+                  <input id="prop-vertical" type="checkbox" class="ui-switch" role="switch">
+                  <span>竖排文字</span>
+                </label>
+              </div>
+            </div>
+          </details>
+
+          <details class="inspector-details">
+            <summary class="inspector-summary">
+              <span>颜色与质感匹配</span>
+              <svg class="summary-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            </summary>
+            <div class="inspector-details-body">
+              <div class="color-row">
+                <label for="prop-color-hex">文字颜色</label>
+                <div class="color-controls">
+                  <input id="prop-color-picker" type="color" aria-label="选择文字颜色">
+                  <input id="prop-color-hex" type="text" class="hex-input" maxlength="7" spellcheck="false" autocomplete="off">
+                  <button type="button" class="btn btn-surface btn-sm eyedrop-trigger" data-eyedrop-target="color" title="从画布吸取文字颜色">吸色</button>
+                </div>
+              </div>
+
+              <div class="color-row">
+                <label for="prop-stroke-hex">描边 / 光晕</label>
+                <div class="color-controls">
+                  <input id="prop-stroke-picker" type="color" aria-label="选择描边颜色">
+                  <input id="prop-stroke-hex" type="text" class="hex-input" maxlength="7" spellcheck="false" autocomplete="off">
+                  <button type="button" class="btn btn-surface btn-sm eyedrop-trigger" data-eyedrop-target="strokeColor" title="从画布吸取描边颜色">吸色</button>
+                </div>
+              </div>
+
+              <div class="slider-field">
+                <div class="control-row">
+                  <label for="prop-stroke-width">描边粗细 (px)</label>
+                  <output id="prop-stroke-width-out" for="prop-stroke-width">0.0</output>
+                </div>
+                <input id="prop-stroke-width" type="range" min="0" max="10" step="0.2" value="0">
+              </div>
+
+              <div class="slider-field">
+                <div class="control-row">
+                  <label for="prop-opacity">不透明度</label>
+                  <output id="prop-opacity-out" for="prop-opacity">100%</output>
+                </div>
+                <input id="prop-opacity" type="range" min="0.1" max="1" step="0.02" value="1">
+              </div>
+
+              <div class="slider-field">
+                <div class="control-row">
+                  <label for="prop-blur">边缘柔化 (px)</label>
+                  <output id="prop-blur-out" for="prop-blur">0.00</output>
+                </div>
+                <input id="prop-blur" type="range" min="0" max="3" step="0.05" value="0">
+              </div>
+
+              <div class="slider-field">
+                <div class="control-row">
+                  <label for="prop-noise">文字融合噪点</label>
+                  <output id="prop-noise-out" for="prop-noise">0%</output>
+                </div>
+                <input id="prop-noise" type="range" min="0" max="1" step="0.02" value="0">
+              </div>
+              <label id="jpeg-blend-row" class="switch-row" hidden>
+                <input id="prop-jpeg-blend" type="checkbox" class="ui-switch" role="switch" checked>
+                <span>匹配原图 JPEG 质感</span>
+              </label>
+            </div>
+          </details>
+
+          <details class="inspector-details">
+            <summary class="inspector-summary">
+              <span>背景擦除 (Inpaint)</span>
+              <svg class="summary-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            </summary>
+            <div class="inspector-details-body">
+              <div class="section-head">
+                <span class="field-hint">调整后自动重算</span>
+                <button id="btn-rerun-inpaint" type="button" class="link-btn">重新擦除</button>
+              </div>
+
+              <div class="grid-2">
+                <div class="field-stack">
+                  <label for="prop-erase-mode">修复策略</label>
+                  <select id="prop-erase-mode">
+                    <option value="auto">自动判断</option>
+                    <option value="solid">纯色填充</option>
+                    <option value="gradient">渐变拟合</option>
+                    <option value="telea">邻域修复</option>
+                    <option value="ns">边缘修复</option>
+                  </select>
+                </div>
+                <div class="field-stack">
+                  <label for="prop-erase-scope">擦除范围</label>
+                  <select id="prop-erase-scope">
+                    <option value="ink">仅擦文字</option>
+                    <option value="rect">整框擦除</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="color-row">
+                <label for="prop-bg-override-hex">覆盖底色</label>
+                <div class="color-controls">
+                  <input id="prop-bg-override-picker" type="color" aria-label="选择底色覆盖">
+                  <input id="prop-bg-override-hex" type="text" class="hex-input" placeholder="自动" maxlength="7" spellcheck="false" autocomplete="off">
+                  <button type="button" class="btn btn-surface btn-sm eyedrop-trigger" data-eyedrop-target="bgColorOverride" title="从画布吸取背景色">吸色</button>
+                  <button id="btn-clear-bg-override" type="button" class="btn btn-ghost btn-sm" title="恢复自动背景取色">自动</button>
+                </div>
+              </div>
+
+              <div class="slider-field">
+                <div class="control-row">
+                  <label for="prop-mask-dilate">掩码扩边 (px)</label>
+                  <output id="prop-mask-dilate-out" for="prop-mask-dilate">2</output>
+                </div>
+                <input id="prop-mask-dilate" type="range" min="0" max="10" step="1" value="2">
+              </div>
+
+              <div class="slider-field">
+                <div class="control-row">
+                  <label for="prop-feather">边缘羽化 (px)</label>
+                  <output id="prop-feather-out" for="prop-feather">1.0</output>
+                </div>
+                <input id="prop-feather" type="range" min="0" max="6" step="0.5" value="1">
+              </div>
+
+              <div class="slider-field">
+                <div class="control-row">
+                  <label for="prop-threshold-bias">阈值偏移</label>
+                  <output id="prop-threshold-bias-out" for="prop-threshold-bias">0</output>
+                </div>
+                <input id="prop-threshold-bias" type="range" min="-40" max="40" step="1" value="0">
+              </div>
+
+              <label class="switch-row switch-compact">
+                <input id="prop-bg-noise" type="checkbox" class="ui-switch" role="switch" checked>
+                <span>背景补全保留细微噪点</span>
+              </label>
+
+              <p id="prop-erase-diag" class="diag-pill"></p>
+            </div>
+          </details>
+
+          <details class="inspector-details">
+            <summary class="inspector-summary">
+              <span>框位置与尺寸 (px)</span>
+              <svg class="summary-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            </summary>
+            <div class="inspector-details-body">
+              <div class="grid-4">
+                <div class="field-stack">
+                  <label for="prop-box-x">X</label>
+                  <input id="prop-box-x" type="number" step="1" class="num-input num-full">
+                </div>
+                <div class="field-stack">
+                  <label for="prop-box-y">Y</label>
+                  <input id="prop-box-y" type="number" step="1" class="num-input num-full">
+                </div>
+                <div class="field-stack">
+                  <label for="prop-box-w">W</label>
+                  <input id="prop-box-w" type="number" min="4" step="1" class="num-input num-full">
+                </div>
+                <div class="field-stack">
+                  <label for="prop-box-h">H</label>
+                  <input id="prop-box-h" type="number" min="4" step="1" class="num-input num-full">
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <dialog id="rematch-dialog" class="studio-dialog spotlight-card" closedby="any" aria-labelledby="rematch-title">
+    <div class="dialog-head">
+      <h1 id="rematch-title">校正原文</h1>
+      <button type="button" class="btn btn-ghost btn-icon dialog-close" data-close-dialog="rematch-dialog" aria-label="关闭原文校正">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+      </button>
+    </div>
+    <form id="rematch-form" method="dialog" class="dialog-body">
+      <div class="source-crop"><canvas id="source-preview" aria-label="原图选区"></canvas></div>
+      <div class="field-stack">
+        <label for="source-text">原图中的文字</label>
+        <input id="source-text" type="text" autocomplete="off" spellcheck="false" required autofocus>
+        <p class="field-hint">按原文重新匹配字形、颜色和位置。已输入的替换内容会保留。</p>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" data-close-dialog="rematch-dialog" class="btn btn-ghost">取消</button>
+        <button type="submit" class="btn btn-primary">重新匹配</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Export Dialog -->
+  <dialog id="export-dialog" class="studio-dialog spotlight-card" closedby="any" aria-labelledby="export-dialog-title">
+    <div class="dialog-head">
+      <h1 id="export-dialog-title">导出图片</h1>
+      <button type="button" class="btn btn-ghost btn-icon dialog-close" data-close-dialog="export-dialog" aria-label="关闭导出弹窗">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+      </button>
+    </div>
+    <form id="export-form" method="dialog" class="dialog-body">
+      <div class="field-stack">
+        <label for="export-filename">文件名</label>
+        <input id="export-filename" type="text" value="edited-screenshot" autocomplete="off" spellcheck="false">
+      </div>
+
+      <fieldset class="dialog-fieldset">
+        <legend>导出格式</legend>
+        <div class="radio-row">
+          <label class="radio-pill"><input type="radio" name="export-format" value="image/png" checked><span>PNG（无损）</span></label>
+          <label class="radio-pill"><input type="radio" name="export-format" value="image/jpeg"><span>JPEG（贴近截图压缩）</span></label>
+          <label class="radio-pill"><input type="radio" name="export-format" value="image/webp"><span>WebP</span></label>
+        </div>
+      </fieldset>
+
+      <div id="export-quality-group" class="slider-field" hidden>
+        <div class="control-row">
+          <label for="export-quality">压缩质量</label>
+          <output id="export-quality-out" for="export-quality">92%</output>
+        </div>
+        <input id="export-quality" type="range" min="0.6" max="1" step="0.01" value="0.92">
+      </div>
+
+      <p id="export-meta" class="field-hint"></p>
+
+      <div class="dialog-actions">
+        <button id="btn-export-copy" type="button" class="btn btn-secondary">复制到剪贴板</button>
+        <button type="submit" value="download" class="btn btn-primary" autofocus>下载图片</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Font Manager Dialog -->
+  <dialog id="fonts-dialog" class="studio-dialog studio-dialog-lg spotlight-card" closedby="any" aria-labelledby="fonts-dialog-title">
+    <div class="dialog-head">
+      <h1 id="fonts-dialog-title">浏览器字体库</h1>
+      <button type="button" class="btn btn-ghost btn-icon dialog-close" data-close-dialog="fonts-dialog" aria-label="关闭字体库弹窗">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+      </button>
+    </div>
+    <div class="dialog-body">
+      <div class="fonts-toolbar">
+        <input id="font-file-input" type="file" accept=".ttf,.otf,.woff2" class="visually-hidden" multiple>
+        <button id="btn-upload-font-modal" type="button" class="btn btn-primary">临时导入字体 (.ttf / .otf / .woff2)</button>
+        <button id="btn-rescan-fonts" type="button" class="btn btn-secondary">重新检测字体</button>
+        <span id="fonts-summary" class="field-hint"></span>
+      </div>
+
+      <div class="fonts-search-row">
+        <label for="fonts-dialog-search" class="visually-hidden">搜索字体库</label>
+        <div class="search-field search-field-grow">
+          <svg class="search-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input id="fonts-dialog-search" type="search" placeholder="输入字体名称筛选…" autocomplete="off" spellcheck="false">
+        </div>
+        <div id="fonts-dialog-source-pills" class="filter-pills">
+          <button type="button" class="pill is-active" data-source="all" aria-pressed="true">全部</button>
+          <button type="button" class="pill" data-source="custom" aria-pressed="false">我的字体</button>
+          <button type="button" class="pill" hidden data-source="bundled" aria-pressed="false">内置开源</button>
+          <button type="button" class="pill" data-source="system" aria-pressed="false">系统字体</button>
+          <button type="button" class="pill" hidden data-source="extra" aria-pressed="false">应用字体</button>
+        </div>
+        <div id="fonts-dialog-script-pills" class="filter-pills">
+          <button type="button" class="pill is-active" data-mgr-script="all" aria-pressed="true">全部语言</button>
+          <button type="button" class="pill" data-mgr-script="cjk" aria-pressed="false">含中文</button>
+          <button type="button" class="pill" data-mgr-script="latin" aria-pressed="false">数字/英文</button>
+        </div>
+      </div>
+
+      <ul id="fonts-dialog-list" class="fonts-manager-list"></ul>
+    </div>
+  </dialog>
+
+  <!-- Keyboard Shortcuts Dialog -->
+  <dialog id="help-dialog" class="studio-dialog spotlight-card" closedby="any" aria-labelledby="help-dialog-title">
+    <div class="dialog-head">
+      <h1 id="help-dialog-title">快捷键与提示</h1>
+      <button type="button" class="btn btn-ghost btn-icon dialog-close" data-close-dialog="help-dialog" aria-label="关闭说明弹窗">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+      </button>
+    </div>
+    <div class="dialog-body">
+      <dl class="shortcut-grid">
+        <dt><kbd>V</kbd></dt><dd>选择 / 移动 / 缩放文字框</dd>
+        <dt><kbd>R</kbd></dt><dd>手动框选新建文字图层</dd>
+        <dt><kbd>I</kbd></dt><dd>吸管取色（默认取文字色）</dd>
+        <dt><kbd>H</kbd></dt><dd>无框预览修改效果，按 Esc 返回编辑</dd>
+        <dt><kbd>Space</kbd>（按住）</dt><dd>临时对比原图</dd>
+        <dt><kbd>滚轮</kbd></dt><dd>以指针为中心缩放画布</dd>
+        <dt><kbd>中键 / Alt+拖拽</kbd></dt><dd>平移画布</dd>
+        <dt><kbd>Ctrl</kbd>+<kbd>V</kbd></dt><dd>直接粘贴剪贴板图片</dd>
+        <dt><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd></dt><dd>撤销 / 重做</dd>
+        <dt><kbd>方向键</kbd></dt><dd>微调选中框 1px（加 <kbd>Shift</kbd> 为 10px）</dd>
+        <dt><kbd>Delete</kbd></dt><dd>删除当前选中图层</dd>
+        <dt><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd>/<kbd>V</kbd></dt><dd>复制 / 粘贴图层排版与质感样式</dd>
+        <dt><kbd>Ctrl</kbd>+<kbd>D</kbd></dt><dd>克隆当前选中图层</dd>
+        <dt><kbd>Ctrl</kbd>+<kbd>0</kbd> / <kbd>1</kbd></dt><dd>适应窗口 / 100% 原始像素查看</dd>
+        <dt><kbd>Ctrl</kbd>+<kbd>S</kbd></dt><dd>打开导出对话框</dd>
+      </dl>
+    </div>
+  </dialog>
+
+  <!-- Zoom Presets Popover -->
+  <div id="zoom-menu" class="zoom-menu" popover="auto" role="menu" aria-label="缩放预设">
+    <button type="button" class="zoom-menu-item" role="menuitem" data-zoom-action="fit"><span>适应窗口</span><kbd>Ctrl+0</kbd></button>
+    <button type="button" class="zoom-menu-item" role="menuitem" data-zoom-action="0.5"><span>50%</span></button>
+    <button type="button" class="zoom-menu-item" role="menuitem" data-zoom-action="1"><span>100%</span><kbd>Ctrl+1</kbd></button>
+    <button type="button" class="zoom-menu-item" role="menuitem" data-zoom-action="2"><span>200%</span></button>
+    <button type="button" class="zoom-menu-item" role="menuitem" data-zoom-action="4"><span>400%（检查接缝）</span></button>
+  </div>
+
+  <!-- Global busy overlay blocking toolbar & panels during OCR/split/merge -->
+  <div id="busy-overlay" class="busy-overlay busy-overlay-global" hidden>
+    <div class="busy-card" role="status" aria-live="polite" aria-atomic="true">
+      <div class="scan-preview" aria-hidden="true"></div>
+      <div class="spinner" aria-hidden="true"></div>
+      <div>
+        <p id="busy-message">正在识别文字并分析背景…</p>
+        <small id="busy-detail"></small>
+      </div>
+    </div>
+  </div>
+
+  <!-- Sonner-style Top Layer toast region -->
+  <div id="toast-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+  <div id="toast-region" class="toast-region" popover="manual" role="region" aria-label="通知"></div>
+
+  <script type="module" src="./static/js/main.js?v=studio3"></script>
+</body>
+</html>
