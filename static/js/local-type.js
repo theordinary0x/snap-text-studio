@@ -1,4 +1,4 @@
-import { request as fetch } from "./web/api.js?v=08759346a813";
+import { request as fetch } from "./web/api.js?v=dacc4072e32e";
 // Per-layer masks live outside undo snapshots. A recently requested mask is
 // valid only for this exact face, size and text, never for a later edit.
 const jobs = new WeakMap();

@@ -1,12 +1,12 @@
-import { request as fetch } from "./web/api.js?v=08759346a813";
+import { request as fetch } from "./web/api.js?v=dacc4072e32e";
 /**
  * Application bootstrap, API integration, keyboard shortcuts, and editing workflows.
  */
 
-import "./feedback.js?v=08759346a813";
-import { calibrateLayers } from "./calibration.js?v=08759346a813";
-import { bindSourceDialog } from "./source-dialog.js?v=08759346a813";
-import { CanvasStageController, computeFitOriginalScaleX } from "./canvas.js?v=08759346a813";
+import "./feedback.js?v=dacc4072e32e";
+import { calibrateLayers } from "./calibration.js?v=dacc4072e32e";
+import { bindSourceDialog } from "./source-dialog.js?v=dacc4072e32e";
+import { CanvasStageController, computeFitOriginalScaleX } from "./canvas.js?v=dacc4072e32e";
 import {
   applyHistoryStep,
   charVisualWeight,
@@ -18,7 +18,7 @@ import {
   pushHistory,
   setFonts,
   sourceSegments,
-} from "./state.js?v=08759346a813";
+} from "./state.js?v=dacc4072e32e";
 import {
   renderFontManagerList,
   renderFontPickerList,
@@ -34,7 +34,7 @@ import {
   syncToastHost,
   updateToolbar,
   updateViewStatus,
-} from "./ui.js?v=08759346a813";
+} from "./ui.js?v=dacc4072e32e";
 
 const state = createInitialState();
 let stage;

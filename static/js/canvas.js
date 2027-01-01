@@ -4,12 +4,12 @@
  * live preview matches export pixel-for-pixel without per-frame GPU readback stalls.
  */
 
-import { TouchView, ViewMotion, wheelFactor } from "./view-motion.js?v=08759346a813";
-import { canBlendJpeg, jpegStamp } from "./jpeg-blend.js?v=08759346a813";
-import { lineRaster, previewStyle, waitForLineRasters } from "./local-type.js?v=08759346a813";
-import { applyStrokeProfile, sampleScale, strokeProfile } from "./stroke-fit.js?v=08759346a813";
-import { paintSampled } from "./raster-fit.js?v=08759346a813";
-import { ensurePatchImage, getCssFontStack, waitForPatchImage } from "./state.js?v=08759346a813";
+import { TouchView, ViewMotion, wheelFactor } from "./view-motion.js?v=dacc4072e32e";
+import { canBlendJpeg, jpegStamp } from "./jpeg-blend.js?v=dacc4072e32e";
+import { lineRaster, previewStyle, waitForLineRasters } from "./local-type.js?v=dacc4072e32e";
+import { applyStrokeProfile, sampleScale, strokeProfile } from "./stroke-fit.js?v=dacc4072e32e";
+import { paintSampled } from "./raster-fit.js?v=dacc4072e32e";
+import { ensurePatchImage, getCssFontStack, waitForPatchImage } from "./state.js?v=dacc4072e32e";
 
 const HANDLE_SCREEN_RADIUS = 4;
 const ROTATE_HANDLE_OFFSET_PX = 24;

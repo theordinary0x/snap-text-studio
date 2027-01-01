@@ -1,9 +1,9 @@
 /** Refine FreeType's shortlist with the rasterizer that will actually export the text. */
-import { getCssFontStack, waitForPatchImage } from "./state.js?v=08759346a813";
-import { fitColor, makeProbe, readReference, refineInk, refineRotation } from "./raster-fit.js?v=08759346a813";
-import { canBlendJpeg, jpegColor } from "./jpeg-blend.js?v=08759346a813";
-import { chooseRaster } from "./local-type.js?v=08759346a813";
-import { fitStrokes, matchesToneCurve, sampleProfile } from "./stroke-fit.js?v=08759346a813";
+import { getCssFontStack, waitForPatchImage } from "./state.js?v=dacc4072e32e";
+import { fitColor, makeProbe, readReference, refineInk, refineRotation } from "./raster-fit.js?v=dacc4072e32e";
+import { canBlendJpeg, jpegColor } from "./jpeg-blend.js?v=dacc4072e32e";
+import { chooseRaster } from "./local-type.js?v=dacc4072e32e";
+import { fitStrokes, matchesToneCurve, sampleProfile } from "./stroke-fit.js?v=dacc4072e32e";
 
 function candidates(state, style) {
   const small = style.fontSize <= 25;
@@ -38,6 +38,33 @@ function seedFor(state, style, family) {
   };
 }
 
+// The ink area of a variable face usually increases with its weight. Use it
+// to locate intermediate weights, then require the outlines to match as well.
+function naturalWeight(ref, winner, family, compare) {
+  if (!family.isVariable || winner.fit.score < 0.95 || winner.fit.score >= 0.99995) return;
+  const base = { ...winner.spec, sampleScale: undefined, scaleX: 1, letterSpacing: 0 };
+  const size = Math.round(base.fontSize);
+  let best, score = Math.max(0.998, winner.fit.score);
+  for (const fontSize of [size, size - 1, size + 1]) {
+    let lo = Math.ceil(Math.max(base.fontWeight - 100, family.weightMin));
+    let hi = Math.floor(Math.min(base.fontWeight + 100, family.weightMax));
+    while (lo <= hi) {
+      const fontWeight = Math.round((lo + hi) / 2);
+      const spec = { ...base, fontSize, fontWeight };
+      const fit = compare(spec);
+      if (!fit) break;
+      if (fit.score > score) {
+        best = spec;
+        score = fit.score;
+        if (score >= 0.99995) return best;
+      }
+      if (fit.probe.ink > ref.ink) hi = fontWeight - 1;
+      else lo = fontWeight + 1;
+    }
+  }
+  return best;
+}
+
 function solve(state, layer, ref, fonts, text, quick = false) {
   const { style, box } = layer;
   const { compare, metrics } = makeProbe(ref, text);
@@ -45,7 +72,17 @@ function solve(state, layer, ref, fonts, text, quick = false) {
   const leaders = new Map();
   const natural = [];
   let winner = null;
+
   function consider(spec, phase = 0) {
+    // A resized bold face may win the coarse search for a native semibold.
+    // Recheck the original resolution whenever refining that candidate.
+    if (spec.sampleScale && !spec.edgeMix && !spec.blurPx) {
+      evaluate({ ...spec, sampleScale: undefined }, phase);
+    }
+    evaluate(spec, phase);
+  }
+
+  function evaluate(spec, phase) {
     if (spec.fontSize < 6 || spec.fontSize > 512 || spec.scaleX < 0.5 || spec.scaleX > 1.6) return;
     const key = [spec.fontId, spec.fontSize, spec.fontWeight, spec.scaleX, spec.letterSpacing,
       spec.slantDeg, spec.nativeItalic, spec.blurPx, spec.sampleScale, spec.edgeMix, phase].join("/");
@@ -207,6 +244,10 @@ function solve(state, layer, ref, fonts, text, quick = false) {
         }
       }
     }
+  }
+  if (!quick && !ref.raw) {
+    const accurate = naturalWeight(ref, winner, state.fontById.get(winner.spec.fontId), compare);
+    if (accurate) consider(accurate);
   }
   if (!quick && winner.fit.score < 0.9988) {
     const base = winner.spec;

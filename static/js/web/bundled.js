@@ -1,4 +1,4 @@
-import { setBundledFamilies } from "./fonts.js?v=08759346a813";
+import { setBundledFamilies } from "./fonts.js?v=dacc4072e32e";
 
 // Only Latin/number subsets of OFL variable faces. Each gets a private CSS name:
 // an installed single-weight font with the same name must not shadow the axis.

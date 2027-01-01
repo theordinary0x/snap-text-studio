@@ -1,8 +1,8 @@
-import { repair } from "./repair.js?v=08759346a813";
-import { detect, readLine } from "./ocr.js?v=08759346a813";
-import { fontRequest, seedStyle } from "./fonts.js?v=08759346a813";
-import { prepareFonts } from "./bundled.js?v=08759346a813";
-import { refineRegions } from "./regions.js?v=08759346a813";
+import { repair } from "./repair.js?v=dacc4072e32e";
+import { detect, readLine } from "./ocr.js?v=dacc4072e32e";
+import { fontRequest, seedStyle } from "./fonts.js?v=dacc4072e32e";
+import { prepareFonts } from "./bundled.js?v=dacc4072e32e";
+import { refineRegions } from "./regions.js?v=dacc4072e32e";
 
 // Each tab owns its pixels. Requests are scoped to main.js and never forwarded.
 let session;
