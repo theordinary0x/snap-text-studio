@@ -3,8 +3,8 @@
  * Always constructs elements safely with textContent (no unescaped HTML injection).
  */
 
-import { canRedo, canUndo, getCssFontStack, getPrimarySelectedLayer } from "./state.js?v=studio3";
-import { canBlendJpeg } from "./jpeg-blend.js?v=studio3";
+import { canRedo, canUndo, getCssFontStack, getPrimarySelectedLayer } from "./state.js?v=08759346a813";
+import { canBlendJpeg } from "./jpeg-blend.js?v=08759346a813";
 
 export function syncSliderTrack(input) {
   if (!input || input.type !== "range") return;
@@ -575,6 +575,9 @@ export function renderInspector(state) {
   setValIfUnfocused("prop-font-size-num", st.fontSize);
   setValIfUnfocused("prop-font-weight", st.fontWeight);
   setValIfUnfocused("prop-font-weight-num", st.fontWeight);
+  setValIfUnfocused("prop-stem", st.stemPx ?? 0);
+  setValIfUnfocused("prop-stem-num", st.stemPx ?? 0);
+  document.getElementById("btn-reset-stem").disabled = !st.stemPx;
   const scalePct = Math.round((st.scaleX ?? 1) * 100);
   setValIfUnfocused("prop-scale-x", scalePct);
   setValIfUnfocused("prop-scale-x-num", scalePct);

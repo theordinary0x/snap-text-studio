@@ -1,8 +1,9 @@
 /** Refine FreeType's shortlist with the rasterizer that will actually export the text. */
-import { getCssFontStack, waitForPatchImage } from "./state.js?v=studio3";
-import { fitColor, makeProbe, readReference, refineRotation } from "./raster-fit.js?v=studio3";
-import { canBlendJpeg, jpegColor } from "./jpeg-blend.js?v=studio3";
-import { chooseRaster } from "./local-type.js?v=studio3";
+import { getCssFontStack, waitForPatchImage } from "./state.js?v=08759346a813";
+import { fitColor, makeProbe, readReference, refineInk, refineRotation } from "./raster-fit.js?v=08759346a813";
+import { canBlendJpeg, jpegColor } from "./jpeg-blend.js?v=08759346a813";
+import { chooseRaster } from "./local-type.js?v=08759346a813";
+import { fitStrokes, matchesToneCurve, sampleProfile } from "./stroke-fit.js?v=08759346a813";
 
 function candidates(state, style) {
   const small = style.fontSize <= 25;
@@ -37,23 +38,32 @@ function seedFor(state, style, family) {
   };
 }
 
-function solve(state, layer, ref, fonts, text) {
+function solve(state, layer, ref, fonts, text, quick = false) {
   const { style, box } = layer;
   const { compare, metrics } = makeProbe(ref, text);
   const seen = new Set();
   const leaders = new Map();
+  const natural = [];
   let winner = null;
   function consider(spec, phase = 0) {
     if (spec.fontSize < 6 || spec.fontSize > 512 || spec.scaleX < 0.5 || spec.scaleX > 1.6) return;
     const key = [spec.fontId, spec.fontSize, spec.fontWeight, spec.scaleX, spec.letterSpacing,
-      spec.slantDeg, spec.nativeItalic, spec.blurPx, phase].join("/");
+      spec.slantDeg, spec.nativeItalic, spec.blurPx, spec.sampleScale, spec.edgeMix, phase].join("/");
     if (seen.has(key)) return;
     seen.add(key);
     const fit = compare(spec, phase);
     if (!fit) return;
-    // Break visually ambiguous ties in favor of natural proportions and whole pixels.
+    // A softer mask can also conceal a mismatched font. Only accept it when
+    // it explains nearly all the original pixels by itself.
+    if (spec.edgeMix && fit.score < 0.995) return;
+    // A blurry or heavy face can overlap the original while filling its counters.
+    // Compare both the coverage and the mean width of its strokes.
+    const stemGap = Math.abs(Math.log(fit.probe.stem / ref.stem));
+    const massGap = Math.abs(Math.log(fit.probe.ink / ref.ink));
     const rank = fit.score - 0.025 * Math.abs(Math.log(spec.scaleX))
-      - 0.001 * Math.abs(spec.letterSpacing) - 0.0005 * (spec.fontSize % 1 !== 0);
+      - 0.085 * Math.max(0, stemGap - 0.035) - 0.045 * Math.max(0, massGap - 0.06)
+      - 0.001 * Math.abs(spec.letterSpacing) - 0.0005 * (spec.fontSize % 1 !== 0)
+      - (spec.sampleScale ? 0.002 : 0) - 0.014 * Math.abs(spec.edgeMix || 0);
     if (rank > (leaders.get(spec.fontId)?.rank || 0)) {
       const entry = { spec, rank, fit, phase };
       leaders.set(spec.fontId, entry);
@@ -104,7 +114,7 @@ function solve(state, layer, ref, fonts, text) {
   for (const family of fonts) {
     const seed = seedFor(state, style, family);
     consider(seed);
-    const weights = new Set([seed.fontWeight, 400, 700]);
+    const weights = new Set(quick ? [seed.fontWeight] : [seed.fontWeight, 400, 700]);
     for (const fontWeight of weights) {
       if (winner?.rank >= 0.9998) break;
       const base = { ...seed, fontWeight, letterSpacing: 0 };
@@ -112,8 +122,16 @@ function solve(state, layer, ref, fonts, text) {
       if (!m.height || !m.width) continue;
       const fromH = Math.round(80 * ref.height / m.height);
       const fromW = Math.round(80 * ref.width / m.width);
+      if (Math.abs(fromW - fromH) <= Math.max(3, fromH * 0.15)) {
+        natural.push({ base, fromW, fromH });
+      }
       tryNatural(base, fromW, fromH);
       if (winner?.rank >= 0.9998) break;
+      if (quick) break;
+      if (fontWeight === 400 && family.weightMin <= 300) {
+        const fit = leaders.get(family.id)?.fit;
+        if (!fit || fit.probe.ink > ref.ink * 1.05 || fit.score < 0.86) weights.add(300);
+      }
       if (base.nativeItalic || base.slantDeg) {
         tryNatural({ ...base, slantDeg: 0, nativeItalic: false }, fromW, fromH);
       }
@@ -124,9 +142,28 @@ function solve(state, layer, ref, fonts, text) {
     if (winner?.rank >= 0.9998) break;
   }
   if (!winner) return null;
+  const native = winner;
+  if (!quick && !ref.raw && winner.fit.score < 0.989 && ref.height < 72) {
+    const byScore = item => leaders.get(item.base.fontId)?.rank || 0;
+    natural.sort((a,b) => byScore(b) - byScore(a));
+    let budget = 20;
+    for (const { base, fromW, fromH } of natural) {
+      if (winner.fit.score >= 0.997 || budget <= 0) break;
+      const prior = leaders.get(base.fontId);
+      if (!prior || prior.rank < winner.rank - 0.18) continue;
+      const sizes = new Set([fromW, fromH, Math.round(base.fontSize)]);
+      for (const fontSize of sizes) {
+        const spec = { ...base, fontSize, scaleX: 1 };
+        const m = metrics(spec);
+        if (Math.abs(m.width - ref.width) > 4 || Math.abs(m.height - ref.height) > 3) continue;
+        budget--;
+        for (const sampleScale of [2, 3]) consider({ ...spec, sampleScale });
+      }
+    }
+  }
   const best = [...leaders.values()].sort((a,b) => b.rank - a.rank).slice(0, 3);
   for (const { spec } of best) {
-    if (winner.rank >= 0.9998) break;
+    if (quick || winner.fit.score >= 0.9988) break;
     for (const delta of [-1, 1, -0.5, 0.5]) trySize(spec, spec.fontSize + delta);
     const local = leaders.get(spec.fontId).spec;
     const family = state.fontById.get(spec.fontId);
@@ -148,7 +185,7 @@ function solve(state, layer, ref, fonts, text) {
   // A condensed family and a scaled regular face often tie on the source string.
   // Search nearby scales for more than one family before committing to either.
   for (const { spec, rank } of [...leaders.values()]) {
-    if (winner.rank >= 0.9998 || rank < winner.rank - 0.045) continue;
+    if (quick || winner.fit.score >= 0.9988 || rank < winner.rank - 0.045) continue;
     const base = { ...spec, fontSize: Math.round(spec.fontSize) };
     const scales = new Set([spec.scaleX, 1]);
     if (spec.scaleX !== 1) {
@@ -171,13 +208,17 @@ function solve(state, layer, ref, fonts, text) {
       }
     }
   }
-  if (winner.rank < 0.9998) {
+  if (!quick && winner.fit.score < 0.9988) {
     const base = winner.spec;
     for (const delta of [-0.01, 0.01, -0.005, 0.005, -0.02, 0.02]) {
       consider({ ...base, scaleX: Math.round((base.scaleX + delta) * 1000) / 1000 });
     }
     const shifted = winner.spec;
     for (const phase of [0.25, 0.5, 0.75]) consider(shifted, phase);
+    if (!ref.raw && winner.fit.score > 0.92 && winner.fit.score < 0.998) {
+      const { spec, phase } = winner;
+      for (const edgeMix of [0.04, 0.08, 0.12]) consider({ ...spec, edgeMix }, phase);
+    }
     if (!ref.raw && winner.fit.score < 0.98) {
       const { spec, phase } = winner;
       for (const blurPx of new Set([0.5, 0.8, style.blurPx || 0])) {
@@ -190,20 +231,42 @@ function solve(state, layer, ref, fonts, text) {
     const short = [...leaders.values()].sort((a,b) => b.rank - a.rank).slice(0, 3);
     winner = refineRotation(ref, text, short);
     if (!winner) return null;
+  } else if ((winner.spec.sampleScale || winner.spec.blurPx) &&
+      winner.fit.score < 0.999 && matchesToneCurve(ref, native)) {
+    winner = native;
   }
-  const { spec, fit } = winner;
+  const { spec } = winner;
+  let { fit } = winner;
   const x = fit.x - box.x;
   const y = fit.y - box.y - box.h / 2;
   if (fit.score < 0.68 || Math.abs(x) > box.h * 0.6 || Math.abs(y) > box.h * 0.9) return null;
-  const { stack, ...params } = spec;
-  const color = canBlendJpeg(state, layer) ? jpegColor : fitColor;
+  const { stack, sampleScale, edgeMix, ...params } = spec;
+  const estimate = canBlendJpeg(state, layer) ? jpegColor : fitColor;
+  let color = fit.score >= 0.92 ? estimate(ref.raw || ref, fit, style.color) : style.color;
+  if (!ref.raw && color !== ref.color) {
+    if (estimate === fitColor) {
+      ({ fit, color } = refineInk(ref, fit, color, hex => compare(spec, winner.phase, hex)));
+    } else {
+      // The JPEG color model already estimates the final fill. Repaint the
+      // glyph mask with that fill before transferring its edge coverage.
+      const painted = compare(spec, winner.phase, color);
+      if (painted) fit = { ...fit, probe: painted.probe };
+    }
+  }
+  const hints = { ...style.hints, rasterScore: fit.score, referenceSize: spec.fontSize };
+  const sample = sampleProfile(spec);
+  if (sample) hints.sampleFit = sample;
+  else delete hints.sampleFit;
+  const correction = fitStrokes(ref.raw || ref, fit, spec, color, Boolean(state.jpegQuality));
+  if (correction) hints.strokeFit = correction;
+  else delete hints.strokeFit;
   return {
     ...params,
-    color: fit.score >= 0.92 ? color(ref.raw || ref, fit, style.color) : style.color,
+    color,
     inkOffsetX: x,
     baselineOffset: y,
     suggestedFontIds: [...new Set([spec.fontId, ...(style.suggestedFontIds || [])])].slice(0,24),
-    hints: { ...style.hints, rasterScore: fit.score, referenceSize: spec.fontSize },
+    hints,
   };
 }
 
@@ -214,16 +277,18 @@ function eligible({ originalText, style, erase, box, angleDeg }) {
     && box.w <= 1200 && box.h <= 200 && box.w * box.h <= 54000;
 }
 
-export async function calibrateLayers(state, source, layers, loadFont, signal) {
+export async function calibrateLayers(state, source, layers, loadFont, signal, { checkTilt = false } = {}) {
   const work = layers.filter(eligible);
   if (!work.length || !source) return;
-  // Bound per-document work. For long pages prioritize the most legible and prominent lines.
+  // Bound expensive searches on long pages. Smaller lines still get a compact
+  // fit, including the original color and antialiased stroke profile.
   work.sort((a,b) => b.style.fontSize - a.style.fontSize);
   let lastYield = performance.now();
-  for (const layer of work.slice(0, 64)) {
+  for (const [index, layer] of work.slice(0, 512).entries()) {
     if (signal.aborted) return;
     const { style, erase } = layer;
-    const fonts = candidates(state, style);
+    const quick = index >= 64;
+    const fonts = candidates(state, style).slice(0, quick ? 2 : undefined);
     if (!fonts.length) continue;
     const [patch] = await Promise.all([
       waitForPatchImage(state, erase.patchDataUrl),
@@ -233,12 +298,23 @@ export async function calibrateLayers(state, source, layers, loadFont, signal) {
     if (!patch || style !== layer.style || !state.layers.includes(layer)) continue;
     const sample = erase.sourceRegion ? { ...layer, ...erase.sourceRegion } : layer;
     const ref = readReference(source, patch, sample, style.color);
-    let calibration = ref && solve(state, sample, ref, fonts, layer.originalText);
+    let calibration = ref && solve(state, sample, ref, fonts, layer.originalText, quick);
     const narrow = style.hints?.numericProbe;
     if (ref && narrow && (!calibration || calibration.hints.rasterScore < 0.995)) {
-      const alt = solve(state, sample, ref, fonts, narrow);
+      const alt = solve(state, sample, ref, fonts, narrow, quick);
       if (alt && (!calibration || alt.hints.rasterScore > calibration.hints.rasterScore)) {
         calibration = alt;
+      }
+    }
+    // A short horizontal word with a descender can tilt its OCR quadrilateral.
+    // Only reconsider the initial detection, never a user rotation or rematch.
+    const score = calibration?.hints.rasterScore || 0;
+    if (checkTilt && !layer.isManual && ref?.raw && Math.abs(sample.angleDeg) <= 9 && score < 0.96) {
+      const straight = solve(state, sample, ref.raw, fonts, narrow || layer.originalText, quick);
+      if (straight && straight.hints.rasterScore > Math.max(0.74, score + 0.035)) {
+        calibration = straight;
+        layer.angleDeg = 0;
+        if (erase.sourceRegion) erase.sourceRegion.angleDeg = 0;
       }
     }
     chooseRaster(state, style, calibration);

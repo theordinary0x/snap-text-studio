@@ -1,12 +1,12 @@
-import { request as fetch } from "./web/api.js";
+import { request as fetch } from "./web/api.js?v=08759346a813";
 /**
  * Application bootstrap, API integration, keyboard shortcuts, and editing workflows.
  */
 
-import "./feedback.js?v=studio3";
-import { calibrateLayers } from "./calibration.js?v=studio3";
-import { bindSourceDialog } from "./source-dialog.js?v=studio3";
-import { CanvasStageController, computeFitOriginalScaleX } from "./canvas.js?v=studio3";
+import "./feedback.js?v=08759346a813";
+import { calibrateLayers } from "./calibration.js?v=08759346a813";
+import { bindSourceDialog } from "./source-dialog.js?v=08759346a813";
+import { CanvasStageController, computeFitOriginalScaleX } from "./canvas.js?v=08759346a813";
 import {
   applyHistoryStep,
   charVisualWeight,
@@ -18,7 +18,7 @@ import {
   pushHistory,
   setFonts,
   sourceSegments,
-} from "./state.js?v=studio3";
+} from "./state.js?v=08759346a813";
 import {
   renderFontManagerList,
   renderFontPickerList,
@@ -34,7 +34,7 @@ import {
   syncToastHost,
   updateToolbar,
   updateViewStatus,
-} from "./ui.js?v=studio3";
+} from "./ui.js?v=08759346a813";
 
 const state = createInitialState();
 let stage;
@@ -117,6 +117,7 @@ async function waitForInpaint(layers) {
 }
 
 function _enableLayer(layer, { refreshLayers = true } = {}) {
+  delete layer.enabledByTyping;
   const wasEnabled = Boolean(layer.enabled);
   layer.enabled = true;
   if (!wasEnabled) {
@@ -125,6 +126,26 @@ function _enableLayer(layer, { refreshLayers = true } = {}) {
     refreshUI({ layers: refreshLayers, inspector: false });
   }
   return wasEnabled;
+}
+
+function updateTextActivation(layer) {
+  const { x, y, w, h } = layer.box;
+  const placement = [layer.id, x, y, w, h, layer.angleDeg].join("/");
+  if (layer.text !== layer.originalText && !layer.enabled) {
+    _enableLayer(layer, { refreshLayers: false });
+    if (!layer.isManual && layer.originalText) layer.enabledByTyping = placement;
+    return true;
+  }
+  // Re-typing an OCR string should restore the source pixels. Keep an
+  // explicit replacement if the user also styled, moved or enabled it.
+  if (layer.text === layer.originalText && layer.enabledByTyping === placement) {
+    delete layer.enabledByTyping;
+    layer.enabled = false;
+    document.getElementById("prop-enabled").checked = false;
+    stage.requestRender();
+    return true;
+  }
+  return false;
 }
 
 function _setActiveTool(tool) {
@@ -233,6 +254,7 @@ function toggleLayerEnabled(id, enabled) {
   _commitDirtyTextIfAny();
   const layer = state.layers.find((l) => l.id === id);
   if (!layer) return;
+  delete layer.enabledByTyping;
   layer.enabled = enabled;
   pushHistory(state);
   refreshUI({ layers: true, inspector: true });
@@ -541,7 +563,8 @@ async function loadImageFile(file, { runOcr = null } = {}) {
 
     if (state.layers.length) {
       message.textContent = "正在校准字形和位置…";
-      await calibrateLayers(state, stage.sourcePixels, state.layers, ensureFontLoaded, controller.signal);
+      await calibrateLayers(state, stage.sourcePixels, state.layers, ensureFontLoaded,
+        controller.signal, { checkTilt: true });
       if (mySeq !== imageLoadSeq) return;
       for (const layer of state.layers) delete layer.style.hints?.probes;
     }
@@ -984,6 +1007,8 @@ function clearRegistration(style) {
     delete style.hints.rasterScore;
     delete style.hints.referenceSize;
     delete style.hints.localFace;
+    delete style.hints.strokeFit;
+    delete style.hints.sampleFit;
     delete style.hints.matchIou;
   }
 }
@@ -1018,6 +1043,7 @@ async function pasteStyleToSelected() {
       ...l.style,
       ...patch,
     };
+    delete l.enabledByTyping;
     l.enabled = true;
   }
   pushHistory(state);
@@ -1196,6 +1222,7 @@ async function onPickFont(fontId) {
   if (!layer) return;
   if (layer.style.fontId !== fontId) clearRegistration(layer.style);
   layer.style.fontId = fontId;
+  delete layer.enabledByTyping;
   layer.enabled = true;
   _closeFontPicker();
   await ensureFontLoaded(fontId);
@@ -1704,7 +1731,10 @@ function bindEvents() {
   document.getElementById("btn-merge-layers").addEventListener("click", mergeSelectedLayers);
   document.getElementById("btn-reset-all").addEventListener("click", () => {
     _commitDirtyTextIfAny();
-    for (const l of state.layers) l.enabled = false;
+    for (const l of state.layers) {
+      delete l.enabledByTyping;
+      l.enabled = false;
+    }
     pushHistory(state);
     refreshUI({ layers: true, inspector: true });
     showToast("已还原为原图显示");
@@ -1731,6 +1761,7 @@ function bindEvents() {
     _commitDirtyTextIfAny();
     const l = getPrimarySelectedLayer(state);
     if (!l) return;
+    delete l.enabledByTyping;
     l.enabled = e.target.checked;
     pushHistory(state);
     refreshUI({ layers: true, inspector: false });
@@ -1740,6 +1771,7 @@ function bindEvents() {
     const l = getPrimarySelectedLayer(state);
     if (!l) return;
     l.text = l.originalText || "";
+    delete l.enabledByTyping;
     l.enabled = false;
     pushHistory(state);
     refreshUI({ layers: true, inspector: true });
@@ -1772,8 +1804,7 @@ function bindEvents() {
     if (!l) return;
     delete l.isPlaceholder;
     l.text = propText.value;
-    const enabledChanged = l.text !== l.originalText && !l.enabled;
-    if (enabledChanged) _enableLayer(l, { refreshLayers: false });
+    const enabledChanged = updateTextActivation(l);
     textIsDirty = true;
     if (textDirtyCommitTimer) clearTimeout(textDirtyCommitTimer);
     textDirtyCommitTimer = setTimeout(() => {
@@ -1844,11 +1875,30 @@ function bindEvents() {
   bindSliderAndNumber("prop-font-weight", "prop-font-weight-num", (v, commit) => {
     const l = getPrimarySelectedLayer(state);
     if (!l) return;
-    l.style.fontWeight = Math.max(100, Math.min(900, Math.round(v / 50) * 50));
+    l.style.fontWeight = Math.max(100, Math.min(900, Math.round(v)));
     _enableLayer(l, { refreshLayers: true });
     if (commit) pushHistory(state);
     stage.requestRender();
   });
+  const resetStem = document.getElementById("btn-reset-stem");
+  function setStem(value, commit) {
+    const layer = getPrimarySelectedLayer(state);
+    if (!layer) return;
+    const pixels = Math.max(-0.6, Math.min(0.6, Math.round(value * 20) / 20));
+    layer.style.stemPx = pixels;
+    resetStem.disabled = !pixels;
+    _enableLayer(layer, { refreshLayers: true });
+    if (commit) {
+      const range = document.getElementById("prop-stem");
+      range.value = String(pixels);
+      document.getElementById("prop-stem-num").value = range.value;
+      syncSliderTrack(range);
+      pushHistory(state);
+    }
+    stage.requestRender();
+  }
+  bindSliderAndNumber("prop-stem", "prop-stem-num", setStem);
+  resetStem.addEventListener("click", () => setStem(0, true));
   bindSliderAndNumber("prop-scale-x", "prop-scale-x-num", (v, commit) => {
     const l = getPrimarySelectedLayer(state);
     if (!l) return;

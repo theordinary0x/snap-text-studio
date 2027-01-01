@@ -9,15 +9,64 @@ export function readContext(w, h) {
   return canvas.getContext("2d", { willReadFrequently: true });
 }
 
+// A reduced phone screenshot was hinted at a larger size. Rasterizing at
+// the output size and blurring afterwards cannot reproduce those outlines.
+export function paintSampled(ctx, scale, draw, buffers = {}) {
+  const {width, height} = ctx.canvas;
+  const w = width * scale, h = height * scale;
+  if (w * h > 2_000_000 || w > 8192 || h > 8192) return false;
+  const high = buffers[scale] ??= readContext(w, h);
+  high.clearRect(0, 0, w, h);
+  high.save();
+  high.scale(scale, scale);
+  draw(high);
+  high.restore();
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(high.canvas, 0, 0, width, height);
+  ctx.restore();
+  return true;
+}
+
+// A subpixel resampling kernel can alter the width of thin stems without
+// adding ink. Use the same bounded filter for the fitted and exported masks.
+export function mixEdges(data, w, h, amount, rgb) {
+  const original = data.slice();
+  const stride = w * 4;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1, k = y * stride + 7; x < w - 1; x++, k += 4) {
+      const a = original[k];
+      const delta = original[k-4] + original[k+4] + original[k-stride] + original[k+stride] - 4*a;
+      if (!delta) continue;
+      data[k] = a + amount * delta;
+      if (rgb && a !== data[k]) {
+        data[k-3] = rgb[0];
+        data[k-2] = rgb[1];
+        data[k-1] = rgb[2];
+      }
+    }
+  }
+}
+
 function describe(data, w, h) {
   let left = w, top = h, right = -1, bottom = -1;
-  let energy = 0, mx = 0, my = 0;
+  let energy = 0, ink = 0, perimeter = 0, mx = 0, my = 0;
   for (let y = 0, k = 3; y < h; y++) {
     for (let x = 0; x < w; x++, k += 4) {
       const a = data[k];
       if (!a) continue;
       const e = a * a;
       energy += e;
+      if (a > 10) ink += a;
+      // Total horizontal/vertical variation, including the outside boundary.
+      // Each shared edge cancels twice. Ignore faint compression fringes.
+      if (a > 25) {
+        const prev = x && data[k-4], above = y && data[k-4*w];
+        perimeter += 4 * a;
+        if (prev > 25) perimeter -= 2 * Math.min(a, prev);
+        if (above > 25) perimeter -= 2 * Math.min(a, above);
+      }
       mx += x * e;
       my += y * e;
       if (a < 112) continue;
@@ -29,18 +78,12 @@ function describe(data, w, h) {
   }
   if (energy < 4 * 255 ** 2 || right < left || bottom < top) return null;
   return {
-    data, w, h, energy, mx: mx / energy, my: my / energy,
+    data, w, h, energy, ink, stem: 2 * ink / perimeter, mx: mx / energy, my: my / energy,
     width: right - left + 1, height: bottom - top + 1, left, top,
   };
 }
 
-export function readReference(source, patch, layer, color) {
-  const { erase, angleDeg, box } = layer;
-  const { patchX: x, patchY: y, patchW: w, patchH: h } = erase;
-  const bg = readContext(w, h);
-  bg.drawImage(patch, 0, 0);
-  const under = bg.getImageData(0, 0, w, h).data;
-  const original = source.getImageData(x, y, w, h).data;
+export function projectInk(original, under, color) {
   const fg = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
   // Project each RGB sample onto the segment between its own local background and
   // the estimated ink color. Works for light text, colored text and gentle ramps.
@@ -51,6 +94,16 @@ export function readReference(source, patch, layer, color) {
       + (original[k+2] - under[k+2]) * b;
     original[k+3] = norm < 36 ? 0 : under[k+3] * Math.min(1, Math.max(0, dot / norm));
   }
+  return original;
+}
+
+export function readReference(source, patch, layer, color) {
+  const { erase, angleDeg, box } = layer;
+  const { patchX: x, patchY: y, patchW: w, patchH: h } = erase;
+  const bg = readContext(w, h);
+  bg.drawImage(patch, 0, 0);
+  const under = bg.getImageData(0, 0, w, h).data;
+  const original = projectInk(source.getImageData(x, y, w, h).data, under, color);
   const mask = describe(original, w, h);
   if (!mask || mask.width < 4 || mask.height < 6) return null;
   const raw = { ...mask, x, y, under, color };
@@ -103,28 +156,50 @@ export function makeProbe(ref, text) {
   const w = Math.ceil(ref.width * 1.4) + 24;
   const h = Math.ceil(ref.height * 1.5) + 24;
   const ctx = readContext(w, h);
-  ctx.fillStyle = ref.color;
+  const buffers = {};
+  const measured = new Map();
+  let active;
 
   function metrics(spec) {
-    setType(ctx, spec);
+    const key = [spec.fontId, spec.fontWeight, spec.fontSize, spec.nativeItalic,
+      spec.letterSpacing].join("/");
+    if (active !== key) {
+      setType(ctx, spec);
+      active = key;
+    }
+    if (measured.has(key)) return measured.get(key);
     const m = ctx.measureText(text);
-    return {
+    const bounds = {
       left: m.actualBoundingBoxLeft,
       top: m.actualBoundingBoxAscent,
       width: m.actualBoundingBoxLeft + m.actualBoundingBoxRight,
       height: m.actualBoundingBoxAscent + m.actualBoundingBoxDescent,
     };
+    measured.set(key, bounds);
+    return bounds;
   }
 
-  function compare(spec, phase = 0) {
+  function compare(spec, phase = 0, color = ref.color) {
     const m = metrics(spec);
     const width = m.width * spec.scaleX;
     if (width > w - 4 || m.height > h - 4 || width < ref.width * 0.65) return null;
     const origin = Math.round((w - width) / 2 + m.left * spec.scaleX) + phase;
     const baseline = Math.round((h - m.height) / 2 + m.top);
     ctx.clearRect(0, 0, w, h);
-    paint(ctx, spec, text, origin, baseline);
-    const probe = describe(ctx.getImageData(0, 0, w, h).data, w, h);
+    if (spec.sampleScale) {
+      const painted = paintSampled(ctx, spec.sampleScale, high => {
+        high.fillStyle = color;
+        setType(high, spec);
+        paint(high, spec, text, origin, baseline);
+      }, buffers);
+      if (!painted) return null;
+    } else {
+      ctx.fillStyle = color;
+      paint(ctx, spec, text, origin, baseline);
+    }
+    const data = ctx.getImageData(0, 0, w, h).data;
+    if (spec.edgeMix) mixEdges(data, w, h, spec.edgeMix);
+    const probe = describe(data, w, h);
     if (!probe) return null;
     const ax = ref.left - probe.left + (ref.width - probe.width) / 2;
     const ay = ref.top - probe.top + (ref.height - probe.height) / 2;
@@ -145,6 +220,29 @@ export function makeProbe(ref, text) {
     return { score, x: ref.x + origin + dx, y: ref.y + baseline + dy, probe, dx, dy };
   }
   return { metrics, compare };
+}
+
+// The browser's antialiasing depends on the fill luminance. On a thin font
+// even the darkest original pixel may be only partly covered. Repaint with
+// the recovered fill before inferring how much stroke correction is needed.
+export function refineInk(ref, result, color, repaint) {
+  let best = { fit: result, color };
+  if (color === ref.color || result.score < 0.92) return best;
+  for (let i = 0; i < 4; i++) {
+    const moved = repaint(color);
+    if (!moved) break;
+    const { probe } = moved;
+    const mask = describe(projectInk(ref.data.slice(), ref.under, color), ref.w, ref.h);
+    if (!mask) break;
+    const score = overlap(mask, probe, result.dx, result.dy);
+    if (i && score <= best.fit.score) break;
+    best = { fit: { ...result, probe, score }, color };
+    if (score < 0.98 || score >= 0.99995) break;
+    const next = fitColor({ ...ref, data: mask.data }, best.fit, color);
+    if (next === color || next === ref.color) break;
+    color = next;
+  }
+  return best;
 }
 
 export function refineRotation(ref, text, leaders) {

@@ -1,7 +1,8 @@
-import { repair } from "./repair.js";
-import { detect, readLine } from "./ocr.js";
-import { fontRequest, seedStyle } from "./fonts.js";
-import { refineRegions } from "./regions.js";
+import { repair } from "./repair.js?v=08759346a813";
+import { detect, readLine } from "./ocr.js?v=08759346a813";
+import { fontRequest, seedStyle } from "./fonts.js?v=08759346a813";
+import { prepareFonts } from "./bundled.js?v=08759346a813";
+import { refineRegions } from "./regions.js?v=08759346a813";
 
 // Each tab owns its pixels. Requests are scoped to main.js and never forwarded.
 let session;
@@ -55,6 +56,7 @@ async function analyze(params, {body, signal}) {
       console.warn("OCR unavailable", error);
       warning = "识别模型暂时不可用。按 R 可手动框选，或点「重新 OCR」重试。";
     }
+    await prepareFonts();
     const rows = refineRegions(ctx, found, params.get("split_mixed") !== "false");
     let lastYield = performance.now();
     for (const row of rows) {
@@ -102,7 +104,10 @@ async function inpaint({body, signal}) {
 export async function request(path, options = {}) {
   const url = new URL(path, location.origin);
   options.signal?.throwIfAborted();
-  if (url.pathname.startsWith("/api/fonts")) return fontRequest(url.pathname, options);
+  if (url.pathname.startsWith("/api/fonts")) {
+    await prepareFonts();
+    return fontRequest(url.pathname, options);
+  }
   if (url.pathname === "/api/analyze") return analyze(url.searchParams, options);
   if (url.pathname === "/api/inpaint") return inpaint(options);
   throw new Error("浏览器版不支持这项操作");

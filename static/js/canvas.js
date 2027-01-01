@@ -4,10 +4,12 @@
  * live preview matches export pixel-for-pixel without per-frame GPU readback stalls.
  */
 
-import { TouchView, ViewMotion, wheelFactor } from "./view-motion.js?v=studio3";
-import { canBlendJpeg, jpegStamp } from "./jpeg-blend.js?v=studio3";
-import { lineRaster, waitForLineRasters } from "./local-type.js?v=studio3";
-import { ensurePatchImage, getCssFontStack, waitForPatchImage } from "./state.js?v=studio3";
+import { TouchView, ViewMotion, wheelFactor } from "./view-motion.js?v=08759346a813";
+import { canBlendJpeg, jpegStamp } from "./jpeg-blend.js?v=08759346a813";
+import { lineRaster, previewStyle, waitForLineRasters } from "./local-type.js?v=08759346a813";
+import { applyStrokeProfile, sampleScale, strokeProfile } from "./stroke-fit.js?v=08759346a813";
+import { paintSampled } from "./raster-fit.js?v=08759346a813";
+import { ensurePatchImage, getCssFontStack, waitForPatchImage } from "./state.js?v=08759346a813";
 
 const HANDLE_SCREEN_RADIUS = 4;
 const ROTATE_HANDLE_OFFSET_PX = 24;
@@ -217,7 +219,6 @@ function reserve(plan, pixels) {
 }
 
 function _getOrBuildCachedLayerCanvas(state, layer, spec, cx, cy, noiseAmount, plan) {
-  if (plan.slots < 1) return null;
   const key = [
     layer.id,
     state.fontLoadEpoch,
@@ -232,6 +233,7 @@ function _getOrBuildCachedLayerCanvas(state, layer, spec, cx, cy, noiseAmount, p
     spec.vertical ? 1 : 0,
     spec.calibrated ? 1 : 0,
     spec.raster ? layer.style.hints.localFace.faceId : "",
+    spec.profile?.kind, spec.profile?.amount, spec.profile?.mix, spec.sampleScale, spec.stemPx,
     spec.alignBaseline ? 1 : 0,
     spec.baselineSampleText || "",
     spec.anchorX, spec.baselineOffset, cx - Math.floor(cx), cy - Math.floor(cy),
@@ -248,7 +250,10 @@ function _getOrBuildCachedLayerCanvas(state, layer, spec, cx, cy, noiseAmount, p
 
   const cached = state.layerCanvasCache.get(key);
   if (cached) {
-    if (!reserve(plan, cached.pixels)) return null;
+    if (!reserve(plan, cached.pixels)) {
+      // Reuse the bitmap without promoting this overflow layer or starting an encode.
+      return { canvas: cached.canvas, originX: cached.originX, originY: cached.originY };
+    }
     state.layerCanvasCache.delete(key);
     state.layerCanvasCache.set(key, cached);
     return cached;
@@ -333,22 +338,41 @@ function _getOrBuildCachedLayerCanvas(state, layer, spec, cx, cy, noiseAmount, p
   const sw = originX + pad + Math.ceil(Math.max(...xs)) + 1;
   const sh = originY + pad + Math.ceil(Math.max(...ys)) + 1;
   const pixels = sw * sh * (state.jpegQuality ? 2 : 1);
-  if (sw > 8192 || sh > 8192 || sw * sh > 2_000_000 || !reserve(plan, pixels)) return null;
-
-  const scratch = document.createElement("canvas");
-  scratch.width = sw;
-  scratch.height = sh;
-  const sctx = scratch.getContext("2d");
+  if (sw > 8192 || sh > 8192 || sw * sh > 2_000_000) return null;
+  const retain = reserve(plan, pixels);
+  const scratch = retain ? document.createElement("canvas")
+    : (plan.overflow ??= document.createElement("canvas"));
+  // The overflow surface is rewritten and sampled hundreds of times per
+  // frame on dense pages. Avoid repeatedly synchronizing its GPU backing.
+  const sctx = scratch.getContext("2d", { willReadFrequently: !retain });
   if (!sctx) return null;
 
-  // Keep the same subpixel phase as the full-resolution document. Blitting a
-  // centered bitmap at x.5 would filter every stem a second time.
-  _paintLines(sctx, originX + cx - Math.floor(cx), originY + cy - Math.floor(cy), spec);
-  if (noiseAmount >= 0.02) {
-    _applyTextNoise(sctx, sw, sh, noiseAmount, _hashSeed(`${layer.id}:${spec.text}`));
+  function rasterize() {
+    // Shrink before growing so a tall label followed by a wide one never
+    // allocates the product of their largest dimensions.
+    if (scratch.height > sh) scratch.height = sh;
+    if (scratch.width !== sw) scratch.width = sw;
+    if (scratch.height < sh) scratch.height = sh;
+    if (!retain) sctx.clearRect(0, 0, sw, sh);
+    // Keep the subpixel phase of the document. A fractional bitmap origin
+    // would interpolate the glyph edges for a second time.
+    const paint = ctx => _paintLines(ctx, originX + cx - Math.floor(cx), originY + cy - Math.floor(cy), spec);
+    if (spec.sampleScale === 1 || !paintSampled(sctx, spec.sampleScale, paint)) paint(sctx);
+    if (spec.profile) applyStrokeProfile(sctx, sw, sh, spec.profile, spec.fillColor);
+    if (spec.stemPx) {
+      applyStrokeProfile(sctx, sw, sh, { kind: "edge", amount: spec.stemPx },
+        spec.strokeWidth ? spec.strokeColor : spec.fillColor);
+    }
+    if (noiseAmount >= 0.02) {
+      _applyTextNoise(sctx, sw, sh, noiseAmount, _hashSeed(`${layer.id}:${spec.text}`));
+    }
+    return scratch;
   }
 
-  const entry = { canvas: scratch, originX, originY, key, pixels };
+  // The tail shares one surface per render. Paint at draw time so deferred
+  // JPEG export jobs never read another layer's pixels from that surface.
+  if (!retain) return { rasterize, originX, originY };
+  const entry = { canvas: rasterize(), originX, originY, key, pixels };
   // Replace older cached entries for the same layer id to keep RAM bounded.
   const prefix = `${layer.id}\u0001`;
   let total = pixels;
@@ -370,7 +394,9 @@ function _drawSingleTextLayer(ctx, state, layer, onReady, pending, plan) {
   const text = String(layer.text ?? "");
   if (!text) return;
 
-  const { box, style } = layer;
+  const { box } = layer;
+  const raster = lineRaster(layer, onReady, state);
+  const style = previewStyle(layer, raster);
   const angleRad = ((Number(layer.angleDeg) || 0) * Math.PI) / 180;
   const cx = box.x + box.w / 2;
   const cy = box.y + box.h / 2;
@@ -407,7 +433,10 @@ function _drawSingleTextLayer(ctx, state, layer, onReady, pending, plan) {
   if (!style.vertical && align === "left") anchorX += Number(style.inkOffsetX) || 0;
   const spec = {
     calibrated,
-    raster: lineRaster(layer, onReady),
+    raster,
+    profile: strokeProfile(style),
+    sampleScale: sampleScale(style),
+    stemPx: Number(style.stemPx) || 0,
     baselineOffset: calibrated ? style.baselineOffset * fontSize / (style.hints?.referenceSize || fontSize) : 0,
     text,
     lines,
@@ -437,18 +466,17 @@ function _drawSingleTextLayer(ctx, state, layer, onReady, pending, plan) {
     boxH: box.h,
   };
 
-  // Use 1:1 cached scratch canvas for blur (viewport/export parity), noise (no stalls),
-  // and semi-transparent stroked text (clean stroke+fill compositing before alpha).
-  const needsScratch = calibrated || noiseAmount >= 0.02 || blurPx > 0 ||
-    (opacity < 0.999 && strokeWidth > 0) || (canBlendJpeg(state, layer) && style.jpegBlend !== false);
-  const entry = needsScratch && _getOrBuildCachedLayerCanvas(state, layer, spec, cx, cy, noiseAmount, plan);
+  // Scale the same source-resolution glyphs as the original screenshot.
+  // Direct fillText at zoom × DPR would hint even plain labels at a different size.
+  const entry = _getOrBuildCachedLayerCanvas(state, layer, spec, cx, cy, noiseAmount, plan);
   const x = entry && Math.floor(cx) - entry.originX;
   const y = entry && Math.floor(cy) - entry.originY;
-  const texture = entry && jpegStamp(entry, state, layer, x, y, onReady);
+  const texture = entry?.key && canBlendJpeg(state, layer) &&
+    jpegStamp(entry, state, layer, x, y, onReady);
   function draw() {
     ctx.save();
     ctx.globalAlpha = opacity;
-    if (entry) ctx.drawImage(texture?.canvas || entry.canvas, x, y);
+    if (entry) ctx.drawImage(texture?.canvas || entry.canvas || entry.rasterize(), x, y);
     else _paintLines(ctx, cx, cy, spec);
     ctx.restore();
   }
@@ -1120,7 +1148,7 @@ export class CanvasStageController {
       ),
     ];
     await Promise.all([
-      waitForLineRasters(this.state.layers),
+      waitForLineRasters(this.state.layers, this.state),
       ...patchUrls.map((url) => waitForPatchImage(this.state, url)),
     ]);
 
@@ -1363,8 +1391,9 @@ export class CanvasStageController {
         const dy = iy - d.startIY;
         if (!d.moved && Math.hypot(dx, dy) < 1.5) return;
         d.moved = true;
-        const offsetX = Math.round(dx * 2) / 2;
-        const offsetY = Math.round(dy * 2) / 2;
+        // Preserve each glyph's original fractional origin during a drag.
+        const offsetX = Math.round(dx);
+        const offsetY = Math.round(dy);
         for (const origin of d.origins) {
           origin.layer.box.x = origin.x + offsetX;
           origin.layer.box.y = origin.y + offsetY;

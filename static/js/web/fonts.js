@@ -1,8 +1,13 @@
 // The catalogue and imported files live in this page only. main.js owns the
 // registered FontFaces and loads its custom entries directly from blob URLs.
 const custom = new Map();
+let bundled = [];
 let system;
 let sequence = 0;
+
+export function setBundledFamilies(entries) {
+  bundled = [...entries];
+}
 
 const chinese = [
   ["Microsoft YaHei", "微软雅黑"], ["PingFang SC", "苹方-简"],
@@ -43,6 +48,27 @@ function context(w, h) {
   return canvas.getContext("2d", { willReadFrequently: true });
 }
 
+// CSS does not expose an installed family's faces. Probe the likely weights
+// with the actual text. A missing weight will resolve to the closest face.
+function systemWeights(family) {
+  if (/^(Noto|Roboto|Inter|PingFang|Segoe UI|Bahnschrift|Helvetica Neue|Open Sans|Montserrat|Aptos)/.test(family)) {
+    return [400, 700, 300, 500, 600, 900, 350, 200];
+  }
+  if (/^(Microsoft YaHei|Microsoft JhengHei|DengXian|Calibri)$/.test(family)) return [400, 700, 300];
+  if (family === "Arial") return [400, 700, 900];
+  return [400, 700];
+}
+
+function weightsFor(family) {
+  if (family.source === "system") return systemWeights(family.family);
+  if (!family.isVariable && family.faces?.length) {
+    const faces = family.faces.filter(f => f.style !== "italic" || family.italicOnly);
+    if (faces.length) return new Set(faces.map(f => f.defaultWeight || f.weightMin || 400));
+  }
+  const levels = [400, 700, 300, 500, 600, 800, 200, 900];
+  return new Set(levels.map(n => clamp(n, family.weightMin, family.weightMax)));
+}
+
 function scan() {
   const ctx = context(1, 1);
   // document.fonts.check() can succeed for a missing family via fallback.
@@ -57,13 +83,15 @@ function scan() {
   function add(family, alias, kind, supportsCjk, fallback = false) {
     const localNames = [family, alias].filter(Boolean);
     if (!fallback && !localNames.some(present)) return;
+    const weights = systemWeights(family);
     found.push({
       id: "sys-" + family.replaceAll(" ", "-"), family, localNames,
       displayName: alias ? alias + " (" + family + ")" : family,
       cssFamily: family, source: "system", serveMode: "local", faces: [],
       category: kind || category(family), supportsCjk, supportsDigits: true,
       hasItalic: !supportsCjk, italicOnly: false, hasWdthAxis: false,
-      isVariable: false, weightMin: 400, weightMax: 700, widthMin: 100, widthMax: 100,
+      isVariable: false, weightMin: Math.min(...weights), weightMax: Math.max(...weights),
+      widthMin: 100, widthMax: 100,
     });
   }
   for (const [family, alias, kind] of chinese) add(family, alias, kind, true);
@@ -73,11 +101,11 @@ function scan() {
 }
 
 function families() {
-  return [...(system ??= scan()), ...custom.values()];
+  return [...(system ??= scan()), ...bundled, ...custom.values()];
 }
 
 // Read only bounded, uncompressed SFNT tables. The browser validates the
-// entire font first. WOFF2 has compressed tables, so use its file name.
+// entire font first. WOFF2's weight response is measured after registration.
 function faceInfo(bytes, name) {
   const view = new DataView(bytes);
   const u16 = at => view.getUint16(at);
@@ -118,19 +146,31 @@ function faceInfo(bytes, name) {
   };
 }
 
-function coversChinese(cssFamily) {
+function inspectGlyphs(cssFamily, compressed) {
   const ctx = context(128, 48);
-  function pixels(stack) {
+  function pixels(stack, text = "汉字月", weight = 400) {
     ctx.clearRect(0, 0, 128, 48);
-    ctx.font = "36px " + stack;
-    ctx.fillText("汉字月", 2, 37);
+    ctx.font = weight + " 36px " + stack;
+    ctx.fillText(text, 2, 37);
     return ctx.getImageData(0, 0, 128, 48).data;
   }
+  const name = '"' + cssFamily + '"';
   // CJK glyphs usually have identical advances. Compare the actual outlines.
-  return ['"SimSun", serif', '"Microsoft YaHei", sans-serif'].some(base => {
+  const supportsCjk = ['"SimSun", serif', '"Microsoft YaHei", sans-serif'].some(base => {
     const fallback = pixels(base);
-    return pixels('"' + cssFamily + '", ' + base).some((v, i) => v !== fallback[i]);
+    return pixels(name + ', ' + base).some((v, i) => v !== fallback[i]);
   });
+  if (!compressed) return { supportsCjk };
+  // A temporary weight range disables faux bold on static files. Use a
+  // supported glyph so changes to a fallback font cannot mimic an axis.
+  for (const char of supportsCjk ? ["字", "中", "8"] : ["8", "W", "a"]) {
+    const first = pixels(name + ", serif", char);
+    if (pixels(name + ", sans-serif", char).some((v, i) => v !== first[i])) continue;
+    const light = pixels(name, char, 100);
+    const isVariable = pixels(name, char, 900).some((v, i) => v !== light[i]);
+    return { supportsCjk, isVariable };
+  }
+  return { supportsCjk };
 }
 
 async function importFont(file, signal) {
@@ -142,13 +182,19 @@ async function importFont(file, signal) {
   const family = file.name.slice(0, -ext.length).trim() || "自定义字体";
   try {
     const bytes = await file.arrayBuffer();
-    const check = await new FontFace(cssFamily, bytes).load();
+    const compressed = bytes.byteLength >= 4 && new DataView(bytes).getUint32(0) === 0x774f4632;
+    const descriptors = compressed ? { weight: "100 900" } : {};
+    const check = await new FontFace(cssFamily, bytes, descriptors).load();
     signal?.throwIfAborted();
     const info = faceInfo(bytes, family);
     let supportsCjk;
     document.fonts.add(check);
     try {
-      supportsCjk = coversChinese(cssFamily);
+      const coverage = inspectGlyphs(cssFamily, compressed);
+      supportsCjk = coverage.supportsCjk;
+      if (coverage.isVariable) {
+        Object.assign(info, { isVariable: true, weightMin: 100, weightMax: 900 });
+      }
     } finally {
       document.fonts.delete(check);
     }
@@ -178,6 +224,7 @@ export async function fontRequest(path, options = {}) {
     return reply({ alpha: null });
   } else if (method === "DELETE" && /^\/api\/fonts\/[^/]+$/.test(path)) {
     const id = path.slice("/api/fonts/".length);
+    if (bundled.some(f => f.id === id)) return fail("内置字体不能从网页删除。", 403);
     if ((system ??= scan()).some(f => f.id === id)) return fail("系统字体不能从网页删除。", 403);
     const entry = custom.get(id);
     if (!entry) return fail("该字体已不可用。", 404);
@@ -190,7 +237,7 @@ export async function fontRequest(path, options = {}) {
   return reply({
     ok: true, families: list, count: list.length, customCount: custom.size,
     systemCount: system.length, cjkCount: list.filter(f => f.supportsCjk).length,
-    extraCount: 0, bundledCount: 0,
+    extraCount: 0, bundledCount: bundled.length,
   });
 }
 
@@ -218,22 +265,31 @@ function thumbnail(source, ink, color) {
   });
   const [r, g, b] = fg.map((v, i) => v - bg[i]);
   const denom = Math.max(1, r*r + g*g + b*b);
-  const alpha = new Float32Array(w*h);
-  let energy = 0;
+  const alpha = new Uint8ClampedArray(w*h);
+  let energy = 0, mass = 0;
   for (let j = 0, i = 0; j < alpha.length; j++, i += 4) {
     const dot = r*(data[i] - bg[0]) + g*(data[i+1] - bg[1]) + b*(data[i+2] - bg[2]);
     alpha[j] = clamp(dot / denom, 0, 1) * data[i+3];
     energy += alpha[j] ** 2;
+    mass += alpha[j];
   }
   const bgColor = "#" + bg.map(v => v.toString(16).padStart(2, "0")).join("");
-  return { ctx, w, h, alpha, energy, bgColor };
+  const rw = Math.min(1600, Math.ceil(ink.w * 1.6) + 16);
+  const rh = Math.min(360, Math.ceil(ink.h * 1.6) + 16);
+  return { ctx, raster: context(rw, rh), w, h, alpha, energy, mass, bgColor };
 }
 
 function probe(ref, text, ink, fam, fontWeight) {
-  const { ctx, w, h, alpha, energy } = ref;
+  const { raster: ctx, w, h, alpha, energy } = ref;
   // Only catalogue names and generated CSS identifiers reach the font parser.
-  const names = fam.source === "custom" ? [fam.cssFamily] : fam.localNames;
-  const stack = names.map(s => '"' + s + '"').join(", ") + ", sans-serif";
+  const names = fam.source !== "system" ? [fam.cssFamily] : fam.localNames;
+  let fallback = "sans-serif";
+  if (fam.source !== "system") {
+    fallback = fam.category === "serif" ? '"Noto Serif SC", "SimSun", serif'
+      : fam.category === "mono" ? '"Consolas", monospace'
+      : '"Noto Sans SC", "Microsoft YaHei", sans-serif';
+  }
+  const stack = names.map(s => '"' + s + '"').join(", ") + ", " + fallback;
   function metrics(size) {
     ctx.font = fontWeight + " " + size + "px " + stack;
     const m = ctx.measureText(text);
@@ -250,22 +306,37 @@ function probe(ref, text, ink, fam, fontWeight) {
   const fontSize = clamp(Math.round(fitWidth ? fromW : fromH), 6, 512);
   const m = metrics(fontSize);
   if (!m.width || !m.height) return null;
-  ctx.resetTransform();
-  ctx.clearRect(0, 0, w, h);
-  ctx.scale(w / m.width, h / m.height);
-  ctx.fillText(text, m.left, m.top);
-  const data = ctx.getImageData(0, 0, w, h).data;
-  let dot = 0, total = energy;
+  // Rasterize at natural size before resizing. Scaling the text context
+  // changes hinting and gives a misleading stroke width at small sizes.
+  const rw = Math.round(m.width), rh = Math.round(m.height);
+  if (rw < 1 || rh < 1) return null;
+  ref.ctx.clearRect(0, 0, w, h);
+  if (rw <= ctx.canvas.width && rh <= ctx.canvas.height) {
+    ctx.clearRect(0, 0, rw + 1, rh + 1);
+    ctx.fillText(text, m.left, m.top);
+    ref.ctx.drawImage(ctx.canvas, 0, 0, rw, rh, 0, 0, w, h);
+  } else {
+    // Keep oversized titles within the scratch canvas budget.
+    ref.ctx.save();
+    ref.ctx.font = ctx.font;
+    ref.ctx.scale(w / m.width, h / m.height);
+    ref.ctx.fillText(text, m.left, m.top);
+    ref.ctx.restore();
+  }
+  const data = ref.ctx.getImageData(0, 0, w, h).data;
+  let dot = 0, total = energy, mass = 0;
   for (let j = 0, i = 3; j < alpha.length; j++, i += 4) {
     dot += alpha[j] * data[i];
     total += data[i] ** 2;
+    mass += data[i];
   }
   const scale = ink.w / m.width;
   const distortion = Math.abs(Math.log(scale)) + Math.abs(Math.log(ink.h / m.height));
-  const score = 2 * dot / Math.max(1, total) - 0.18 * distortion;
+  const density = Math.abs(mass - ref.mass) / Math.max(1, mass + ref.mass);
+  const score = 2 * dot / Math.max(1, total) - 0.18 * distortion - 0.42 * density;
   return {
     fontId: fam.id, fontSize, fontWeight, scaleX: clamp(scale, 0.65, 1.5),
-    score, left: m.left, top: m.top, nativeItalic: false, letterSpacing: 0, slantDeg: 0,
+    score, mass, left: m.left, top: m.top, nativeItalic: false, letterSpacing: 0, slantDeg: 0,
   };
 }
 
@@ -277,19 +348,32 @@ export function seedStyle(ctx, text, box, inkBox, color) {
   const hasCjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(sample);
   const preferCondensed = Boolean(numeric && ink.w < ink.h * sample.length * 0.64);
   const vertical = hasCjk && sample.length > 1 && ink.h > ink.w * 1.65;
-  const list = families().filter(f => !hasCjk || f.supportsCjk);
+  // Mixed UI labels often use a Latin face with CJK fallback in one CSS run.
+  const mixed = hasCjk && /[0-9A-Za-z]/.test(sample);
+  const list = families().filter(f => !hasCjk || f.supportsCjk || mixed);
   const ref = thumbnail(ctx, ink, color);
   const trials = [];
   if (sample && !vertical && original.length <= 128 && !/[\r\n]/.test(sample)) {
     for (const fam of list.slice(0, 64)) {
       let best = null;
-      for (const weight of new Set([400, 700].map(n => clamp(n, fam.weightMin, fam.weightMax)))) {
+      let minWeight = 1, maxWeight = 1000;
+      for (const weight of weightsFor(fam)) {
+        if (weight < minWeight || weight > maxWeight) continue;
         const candidate = probe(ref, sample, ink, fam, weight);
         if (!candidate) continue;
+        // Once this face is visibly too heavy, skip still heavier weights
+        // (and conversely). Tiny hinted glyphs can change discontinuously.
+        if (ref.h >= 12 && ref.mass) {
+          if (candidate.mass > ref.mass * 1.12) maxWeight = weight;
+          if (candidate.mass < ref.mass * 0.89) minWeight = weight;
+        }
         if (preferCondensed && fam.category === "condensed") candidate.score += 0.012;
         if (!best || candidate.score > best.score) best = candidate;
       }
-      if (best) trials.push(best);
+      if (best) {
+        delete best.mass;
+        trials.push(best);
+      }
     }
     trials.sort((a, b) => b.score - a.score);
   }

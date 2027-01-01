@@ -6,8 +6,8 @@
   <meta name="color-scheme" content="dark">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f4f4f5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2.5' y='2.5' width='19' height='19' rx='5' fill='%23121216'/%3E%3Cpath d='M7 8h10M12 8v9M9.5 17h5'/%3E%3C/svg%3E">
   <title>Snap Text Studio — 截图改字工坊</title>
-  <link rel="stylesheet" href="./static/css/app.css?v=studio3">
-  <link rel="stylesheet" href="./static/css/workspace.css?v=studio3">
+  <link rel="stylesheet" href="./static/css/app.css?v=08759346a813">
+  <link rel="stylesheet" href="./static/css/workspace.css?v=08759346a813">
 </head>
 <body>
   <div class="app-shell">
@@ -425,9 +425,20 @@
               <div class="slider-field">
                 <div class="control-row">
                   <label for="prop-font-weight">字重</label>
-                  <input id="prop-font-weight-num" type="number" min="100" max="900" step="50" class="num-input" aria-label="字重数值">
+                  <input id="prop-font-weight-num" type="number" min="100" max="900" step="1" class="num-input" aria-label="字重数值">
                 </div>
-                <input id="prop-font-weight" type="range" min="100" max="900" step="50" value="400">
+                <input id="prop-font-weight" type="range" min="100" max="900" step="1" value="400">
+              </div>
+
+              <div class="slider-field">
+                <div class="control-row">
+                  <label for="prop-stem">笔画微调 (px)</label>
+                  <div class="control-row-end">
+                    <button id="btn-reset-stem" type="button" class="link-btn" title="清除手动微调，保留原来的字重">归零</button>
+                    <input id="prop-stem-num" type="number" min="-0.6" max="0.6" step="0.05" class="num-input" aria-label="笔画微调数值">
+                  </div>
+                </div>
+                <input id="prop-stem" type="range" min="-0.6" max="0.6" step="0.05" value="0" title="向左变细，向右变粗">
               </div>
 
               <div class="slider-field">
@@ -756,7 +767,7 @@
         <div id="fonts-dialog-source-pills" class="filter-pills">
           <button type="button" class="pill is-active" data-source="all" aria-pressed="true">全部</button>
           <button type="button" class="pill" data-source="custom" aria-pressed="false">我的字体</button>
-          <button type="button" class="pill" hidden data-source="bundled" aria-pressed="false">内置开源</button>
+          <button type="button" class="pill" data-source="bundled" aria-pressed="false">内置开源</button>
           <button type="button" class="pill" data-source="system" aria-pressed="false">系统字体</button>
           <button type="button" class="pill" hidden data-source="extra" aria-pressed="false">应用字体</button>
         </div>
@@ -825,6 +836,6 @@
   <div id="toast-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
   <div id="toast-region" class="toast-region" popover="manual" role="region" aria-label="通知"></div>
 
-  <script type="module" src="./static/js/main.js?v=studio3"></script>
+  <script type="module" src="./static/js/main.js?v=08759346a813"></script>
 </body>
 </html>
