@@ -212,6 +212,95 @@ function trimOverlap(ctx, a, b) {
   b.w = right - b.x;
 }
 
+// Some line recognizers preserve every letter but collapse word spaces. Only
+// insert when the raster has a clear gap and glyph advances explain its location.
+function restoreWordSpaces(ctx, { text, box, angleDeg }) {
+  if (angleDeg || typeof text !== "string" || text.length < 4 || text.length > 64 ||
+      !/^[a-z]+(?: [a-z]+)*$/i.test(text) || box.w < 16 || box.h < 9 ||
+      box.w > 1400 || box.h > 160 || box.w * box.h > 100000) return text;
+  const x = Math.max(0, Math.floor(box.x)), y = Math.max(0, Math.floor(box.y));
+  const w = Math.min(ctx.canvas.width, Math.ceil(box.x + box.w)) - x;
+  const h = Math.min(ctx.canvas.height, Math.ceil(box.y + box.h)) - y;
+  if (h < 9 || w < 16) return text;
+  const px = ctx.getImageData(x, y, w, h).data;
+  const gray = new Uint8Array(w * h), hist = new Uint32Array(256);
+  for (let i = 0; i < gray.length; i++) {
+    const p = i * 4;
+    if (px[p + 3] < 240) return text;
+    gray[i] = (px[p] * 77 + px[p + 1] * 150 + px[p + 2] * 29) >> 8;
+    hist[gray[i]]++;
+  }
+  function percentile(f) {
+    let n = gray.length * f;
+    for (let i = 0; i < hist.length; i++) if ((n -= hist[i]) <= 0) return i;
+    return 255;
+  }
+  const bg = percentile(0.5);
+  const depth = Math.max(bg - percentile(0.02), percentile(0.98) - bg);
+  if (depth < 50 || percentile(0.60) - percentile(0.40) > depth * 0.25) return text;
+  const threshold = Math.max(18, depth * 0.40);
+  const gaps = [];
+  let top = h, bottom = -1, left = -1, right = -1;
+  for (let col = 0; col < w; col++) {
+    let hasInk = false;
+    for (let row = 0; row < h; row++) {
+      if (Math.abs(gray[row * w + col] - bg) <= threshold) continue;
+      hasInk = true;
+      top = Math.min(top, row);
+      bottom = Math.max(bottom, row);
+    }
+    if (!hasInk) continue;
+    if (left < 0) left = col;
+    else if (col > right + 1) gaps.push({ width: col - right - 1, x: (col + right + 1) / 2 - left });
+    right = col;
+  }
+  const height = bottom - top + 1, width = right - left + 1;
+  if (height < 9 || width < 2 * height || !gaps.length) return text;
+  const letters = text.replaceAll(" ", "");
+  const typical = gaps.map(g => g.width).sort((a, b) => a - b)[Math.floor((gaps.length - 1) / 2)];
+  const spaces = gaps.filter(g => g.width >= Math.max(3, Math.round(0.25 * height), typical + height * 0.12));
+  // A lone word boundary must stand apart from the ordinary side bearings.
+  if (spaces.length === 1 && (spaces[0].width < 0.28 * height ||
+      gaps.some(g => g !== spaces[0] && g.width >= spaces[0].width * 0.8))) return text;
+  const original = text.split(" ");
+  if (spaces.length < original.length || spaces.length > 10 || spaces.some(g => g.width > 0.85 * height)) return text;
+  const existing = new Set();
+  let n = 0;
+  for (const word of original.slice(0, -1)) existing.add(n += word.length);
+  let best = null;
+  ctx.save();
+  try {
+    for (const font of ['"SnapVF-roboto", "Roboto", Arial', 'Arial', '"Segoe UI", sans-serif', 'sans-serif']) {
+      ctx.font = "48px " + font;
+      const advance = s => ctx.measureText(s).width;
+      const gap = advance(' ');
+      const scale = width / (advance(letters) + spaces.length * gap);
+      const positions = Array.from(letters, (_, i) => advance(letters.slice(0, i)) * scale);
+      const cuts = [];
+      let cost = 0, start = 0;
+      for (const space of spaces) {
+        const target = space.x - gap * scale * (cuts.length + 0.5);
+        let index = -1, distance = Infinity;
+        for (let i = start + 1; i < letters.length; i++) {
+          const d = Math.abs(positions[i] - target);
+          if (d < distance) { index = i; distance = d; }
+        }
+        if (distance > 0.30 * height || index <= start) break;
+        cuts.push(index);
+        cost += distance * distance;
+        start = index;
+      }
+      if (cuts.length !== spaces.length || [...existing].some(i => !cuts.includes(i))) continue;
+      const result = letters.split("").map((s, i) => (cuts.includes(i) ? " " : "") + s).join("");
+      if (result.split(" ").some(s => s.length < 2 && !/^[AIa]$/.test(s))) continue;
+      if (!best || cost < best.cost) best = { result, cost };
+    }
+  } finally {
+    ctx.restore();
+  }
+  return best?.result ?? text;
+}
+
 export function refineRegions(ctx, detections, splitMixed = true) {
   const rows = detections.map(d => ({ ...d, box: { ...d.box } }));
   const sorted = rows.filter(d => !d.angleDeg).sort((a,b) => a.box.x - b.box.x);
@@ -223,6 +312,11 @@ export function refineRegions(ctx, detections, splitMixed = true) {
   }
   const result = splitMixed ? rows.flatMap((d, i) => splitLine(ctx, d, d.id ?? "layer_" + (i + 1))) : rows;
   for (const d of result) {
+    const spaced = restoreWordSpaces(ctx, d);
+    if (spaced !== d.text) {
+      d.joinedText = d.text;
+      d.text = spaced;
+    }
     if (!d.quad || d.angleDeg) continue;
     const { x, y, w, h } = d.box;
     d.quad = [[x,y], [x+w,y], [x+w,y+h], [x,y+h]];

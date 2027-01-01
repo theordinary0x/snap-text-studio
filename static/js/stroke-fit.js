@@ -1,5 +1,6 @@
 /** Estimate edge rendering on the original glyphs, then reuse it on replacement text. */
-import { mixEdges, projectInk } from "./raster-fit.js?v=dacc4072e32e";
+import { mixEdges, projectInk } from "./raster-fit.js?v=a598ad7aa698";
+import { adjustEdges, matchEdges } from "./edge-fit.js?v=a598ad7aa698";
 
 // A font's discrete faces do not cover every intermediate stem width. Move its
 // existing boundary by a fraction of a pixel without fading stroke interiors.
@@ -72,9 +73,9 @@ function fitCoverage(ref, fit, spec, color, jpeg) {
   const { probe, dx, dy } = fit;
   const { data, w, h } = probe;
   let target = 0;
-  // Local JPEG export adds back a compression fringe. Do not count that
-  // faint halo as extra glyph material before compression.
-  const floor = jpeg ? 25 : 10;
+  // JPEG blending adds back part of the fringe. Keep faint antialiasing
+  // but discard more low-amplitude ringing than on a lossless screenshot.
+  const floor = jpeg ? 17 : 10;
   for (let i = 3; i < source.length; i += 4) {
     if (source[i] > floor) target += source[i];
   }
@@ -141,15 +142,9 @@ function fitCoverage(ref, fit, spec, color, jpeg) {
   };
 }
 
-export function applyStrokeProfile(ctx, width, height, fit, color) {
-  const pixels = ctx.getImageData(0, 0, width, height);
-  const { data } = pixels;
-  const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+function correctCoverage(data, width, height, fit, rgb) {
   if (fit.mix) mixEdges(data, width, height, fit.mix, rgb);
-  if (!fit.amount) {
-    ctx.putImageData(pixels, 0, 0);
-    return;
-  }
+  if (!fit.amount) return;
   const curve = fit.kind === "gamma";
   const mask = curve ? data : data.slice();
   const sign = Math.sign(fit.amount);
@@ -167,5 +162,31 @@ export function applyStrokeProfile(ctx, width, height, fit, color) {
       data[k-1] = rgb[2];
     }
   }
+}
+
+export async function verifyStrokes(ref, fit, spec, hints, color, bg, quality, gradient = false) {
+  const { data, w, h } = fit.probe;
+  if (!bg || fit.score < 0.72 || fit.score > 0.9995 || ref.height > 55 || w*h > 35000) return;
+  const mask = data.slice();
+  if (hints.strokeFit) {
+    const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+    correctCoverage(mask, w, h, hints.strokeFit, rgb);
+  }
+  try {
+    const next = await matchEdges(ref, fit, mask, color, bg, quality, gradient);
+    if (next) hints.strokeFit = { face: signature(spec), ...hints.strokeFit, ...next };
+  } catch (error) {
+    // Rechecking is optional. A failed bitmap decode must not lose the
+    // coverage already measured on this line or stop the rest of the page.
+    if (!(error instanceof DOMException || error instanceof RangeError)) throw error;
+    console.warn("无法复核边缘，已保留初次笔画匹配。", error);
+  }
+}
+
+export function applyStrokeProfile(ctx, width, height, fit, color) {
+  const pixels = ctx.getImageData(0, 0, width, height);
+  const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+  correctCoverage(pixels.data, width, height, fit, rgb);
+  adjustEdges(pixels.data, width, height, fit, rgb);
   ctx.putImageData(pixels, 0, 0);
 }

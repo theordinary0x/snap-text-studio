@@ -39,9 +39,64 @@ export function jpegColor(ref, fit, seed) {
   return "#" + rgb.map(v => v.toString(16).padStart(2, "0")).join("");
 }
 
+// A weak blue or warm tint can nearly disappear in a one-pixel stem. Carry
+// over the block's chroma without discarding the measured edge luminance.
+export function refineChroma(ref, fit, color) {
+  const channels = s => [1, 3, 5].map(i => parseInt(s.slice(i, i+2), 16));
+  const rgb = channels(jpegColor(ref, fit, color)), seed = channels(color);
+  const delta = luma(...seed) - luma(...rgb);
+  if (Math.abs(delta) > 36) return color;
+  const out = rgb.map(v => clamp(v + delta));
+  if (out.some((v, i) => Math.abs(v - seed[i]) > 38)) return color;
+  return "#" + out.map(v => v.toString(16).padStart(2, "0")).join("");
+}
+
 const roundedBlock = n => Math.ceil(n / 16) * 16;
 
-async function encodeStamp(canvas, bg, x, y, state) {
+// Increase contrast only between existing stroke pixels. The measured
+// compression error belongs to the source face, not a particular word.
+function sharpenStamp(data, original, w, h, paper, color, gain) {
+  if (!gain || gain < 0.003 || gain > 0.085 || !/^#[0-9a-f]{6}$/i.test(color)) return;
+  const v = [1,3,5].map((i,c) => parseInt(color.slice(i,i+2),16) - paper[c]);
+  const norm = v[0]*v[0] + v[1]*v[1] + v[2]*v[2];
+  if (norm < 1800) return;
+  const alpha = new Float32Array(w*h);
+  for (let i = 0; i < alpha.length; ++i) {
+    const k = 4*i;
+    alpha[i] = (v[0]*(data[k]-paper[0]) + v[1]*(data[k+1]-paper[1]) +
+      v[2]*(data[k+2]-paper[2])) / norm;
+  }
+  function adjusted(i) {
+    const a = alpha[i];
+    const lap = 4*a - alpha[i-1] - alpha[i+1] - alpha[i-w] - alpha[i+w];
+    // Blend the corrected contrast with coverage before quantization.
+    // Compression phase changes when lettering moves to a new JPEG block.
+    const sharpened = Math.min(1.1, Math.max(0, a + gain*lap));
+    return (sharpened + original[4*i+3] / 255) * 0.5;
+  }
+  let before = 0, after = 0;
+  for (let y = 1; y < h-1; y++) {
+    for (let i = y*w+1; i < (y+1)*w-1; i++) {
+      if (!original[4*i+3]) continue;
+      const a = alpha[i], b = adjusted(i);
+      if (a > 0.1) before += a;
+      if (b > 0.1) after += b;
+    }
+  }
+  // Clipping negative lobes would increase the total amount of ink.
+  if (!after || before < 0.8*after || before > 1.2*after) return;
+  const factor = before / after;
+  for (let y = 1; y < h-1; y++) {
+    for (let i = y*w+1; i < (y+1)*w-1; i++) {
+      const k = 4*i;
+      if (!original[k+3]) continue;
+      const delta = adjusted(i)*factor - alpha[i];
+      for (let c = 0; c < 3; c++) data[k+c] += v[c]*delta;
+    }
+  }
+}
+
+async function encodeStamp(canvas, bg, x, y, state, edgeColor, jpegEdge) {
   // Align the stamp to its original JPEG blocks. The uniform margin provides
   // a decoded background sample so the rest of the page need not be re-encoded.
   const left = 16 + (x & 15), top = 16 + (y & 15);
@@ -72,6 +127,7 @@ async function encodeStamp(canvas, bg, x, y, state) {
   ctx.clearRect(0, 0, w, h);
   ctx.drawImage(state.imageEl, -x, -y);
   const source = ctx.getImageData(0, 0, w, h).data;
+  if (jpegEdge) sharpenStamp(d, original, w, h, paper, edgeColor, jpegEdge);
   const stride = w * 4;
   // Keep a transparent stamp. Restrict ringing to the neighborhood of strokes
   // so neighboring labels and the untouched background remain intact.
@@ -118,7 +174,7 @@ export function jpegStamp(entry, state, layer, x, y, onReady) {
     return entry.texture;
   }
   const texture = { key, canvas: null, onReady };
-  texture.ready = encodeStamp(entry.canvas, bg, x, y, state)
+  texture.ready = encodeStamp(entry.canvas, bg, x, y, state, entry.edgeColor, entry.jpegEdge)
     .catch(error => {
       console.warn("无法匹配 JPEG 质感，已保留原始文字渲染。", error);
       return entry.canvas;

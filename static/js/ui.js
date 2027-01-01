@@ -3,8 +3,8 @@
  * Always constructs elements safely with textContent (no unescaped HTML injection).
  */
 
-import { canRedo, canUndo, getCssFontStack, getPrimarySelectedLayer } from "./state.js?v=dacc4072e32e";
-import { canBlendJpeg } from "./jpeg-blend.js?v=dacc4072e32e";
+import { canRedo, canUndo, fixedWeight, getCssFontStack, getPrimarySelectedLayer } from "./state.js?v=a598ad7aa698";
+import { canBlendJpeg } from "./jpeg-blend.js?v=a598ad7aa698";
 
 export function syncSliderTrack(input) {
   if (!input || input.type !== "range") return;
@@ -349,17 +349,28 @@ export function syncLayerType(state, layer) {
   }
 }
 
+function updateLayerCount(state) {
+  const badge = document.getElementById("layer-count-badge");
+  const enabled = state.layers.filter(l => l.enabled).length;
+  badge.textContent = enabled ? `${enabled}/${state.layers.length}` : String(state.layers.length);
+}
+
+function layerDot(enabled) {
+  const dot = document.createElement("span");
+  dot.className = enabled ? "dot-modified" : "dot-manual";
+  dot.title = enabled ? "已启用替换" : "手动框选";
+  return dot;
+}
+
 export function renderLayerList(state, handlers) {
   const list = document.getElementById("layer-list");
   const emptyHint = document.getElementById("layer-empty-hint");
-  const badge = document.getElementById("layer-count-badge");
   list.innerHTML = "";
 
   const filtered = _getFilteredLayers(state);
   list.dataset.renderedIds = filtered.length ? filtered.map((l) => l.id).join("\u0001") : "";
 
-  const enabledCount = state.layers.filter((l) => l.enabled).length;
-  badge.textContent = enabledCount > 0 ? `${enabledCount}/${state.layers.length}` : String(state.layers.length);
+  updateLayerCount(state);
 
   if (!filtered.length) {
     emptyHint.hidden = false;
@@ -404,17 +415,7 @@ export function renderLayerList(state, handlers) {
       sw.title = `文字颜色 ${layer.style.color}`;
       meta.appendChild(sw);
     }
-    if (layer.enabled) {
-      const dot = document.createElement("span");
-      dot.className = "dot-modified";
-      dot.title = "已启用替换";
-      meta.appendChild(dot);
-    } else if (layer.isManual) {
-      const dot = document.createElement("span");
-      dot.className = "dot-manual";
-      dot.title = "手动框选";
-      meta.appendChild(dot);
-    }
+    if (layer.enabled || layer.isManual) meta.appendChild(layerDot(layer.enabled));
     const font = document.createElement("span");
     font.className = "layer-type";
     font.textContent = describeType(state, layer);
@@ -480,7 +481,7 @@ export function syncLayerSelection(state) {
   return true;
 }
 
-export function syncLayerText(state, layer) {
+export function syncLayerText(state, layer, enabledChanged = false) {
   if (!layer) return false;
   const list = document.getElementById("layer-list");
   if (!list) return false;
@@ -495,6 +496,15 @@ export function syncLayerText(state, layer) {
     if (!textEl) return false;
     textEl.textContent = layer.text || "(空文字)";
     const chk = li.querySelector('input[type="checkbox"]');
+    if (enabledChanged) {
+      const font = li.querySelector(".layer-type");
+      if (!chk || !font) return false;
+      li.classList.toggle("is-disabled", !layer.enabled);
+      chk.checked = layer.enabled;
+      li.querySelector(".dot-modified, .dot-manual")?.remove();
+      if (layer.enabled || layer.isManual) font.before(layerDot(layer.enabled));
+      updateLayerCount(state);
+    }
     if (chk) chk.setAttribute("aria-label", `启用图层 ${layer.text || layer.id}`);
     return true;
   }
@@ -559,6 +569,8 @@ export function renderInspector(state) {
     : "系统默认字体";
 
   const hintParts = [];
+  const locked = fixedWeight(fam);
+  if (locked) hintParts.push("字重固定，可用笔画微调");
   if (st.hints?.rasterScore) hintParts.push("已按原字形校准");
   else if (st.hints?.matchIou) hintParts.push("近似字体");
   if (st.hints?.preferCondensed) hintParts.push("窄体数字");
@@ -573,8 +585,10 @@ export function renderInspector(state) {
 
   setValIfUnfocused("prop-font-size", st.fontSize);
   setValIfUnfocused("prop-font-size-num", st.fontSize);
-  setValIfUnfocused("prop-font-weight", st.fontWeight);
-  setValIfUnfocused("prop-font-weight-num", st.fontWeight);
+  for (const id of ["prop-font-weight", "prop-font-weight-num"]) {
+    document.getElementById(id).disabled = Boolean(locked);
+    setValIfUnfocused(id, locked ?? st.fontWeight);
+  }
   setValIfUnfocused("prop-stem", st.stemPx ?? 0);
   setValIfUnfocused("prop-stem-num", st.stemPx ?? 0);
   document.getElementById("btn-reset-stem").disabled = !st.stemPx;

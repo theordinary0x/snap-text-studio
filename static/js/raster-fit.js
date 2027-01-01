@@ -3,6 +3,9 @@
  * missing and extra ink. No downsample of small fonts or binary IoU at this stage.
  */
 export function readContext(w, h) {
+  if (typeof document === "undefined") {
+    return new OffscreenCanvas(w, h).getContext("2d", { willReadFrequently: true });
+  }
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
@@ -11,28 +14,36 @@ export function readContext(w, h) {
 
 // A reduced phone screenshot was hinted at a larger size. Rasterizing at
 // the output size and blurring afterwards cannot reproduce those outlines.
-export function paintSampled(ctx, scale, draw, buffers = {}) {
+export function paintSampled(ctx, scale, draw, buffers = {}, ox = 0, oy = 0) {
   const {width, height} = ctx.canvas;
-  const w = width * scale, h = height * scale;
+  // The browser can halve the bitmap before the final reduction. At 3x and
+  // quarter scales both the origin and the surface must land on the same
+  // even high-resolution grid, regardless of the margin around a glyph.
+  const step = scale === 2 ? 1 : 8;
+  const pad = v => -Math.floor(v + 1e-8) & (step - 1);
+  const tile = n => Math.ceil((n + step - 1) / step) * step;
+  const left = pad(ox), top = pad(oy);
+  const w = tile(width) * scale, h = tile(height) * scale;
   if (w * h > 2_000_000 || w > 8192 || h > 8192) return false;
   const high = buffers[scale] ??= readContext(w, h);
+  if (!high) return false;
   high.clearRect(0, 0, w, h);
   high.save();
+  high.translate(left * scale, top * scale);
   high.scale(scale, scale);
   draw(high);
   high.restore();
   ctx.save();
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(high.canvas, 0, 0, width, height);
+  ctx.drawImage(high.canvas, -left, -top, w / scale, h / scale);
   ctx.restore();
   return true;
 }
 
 // A subpixel resampling kernel can alter the width of thin stems without
 // adding ink. Use the same bounded filter for the fitted and exported masks.
-export function mixEdges(data, w, h, amount, rgb) {
-  const original = data.slice();
+export function mixEdges(data, w, h, amount, rgb, original = data.slice()) {
   const stride = w * 4;
   for (let y = 1; y < h - 1; y++) {
     for (let x = 1, k = y * stride + 7; x < w - 1; x++, k += 4) {
@@ -105,7 +116,7 @@ export function readReference(source, patch, layer, color) {
   const under = bg.getImageData(0, 0, w, h).data;
   const original = projectInk(source.getImageData(x, y, w, h).data, under, color);
   const mask = describe(original, w, h);
-  if (!mask || mask.width < 4 || mask.height < 6) return null;
+  if (!mask || mask.width < 4 || mask.height < 4) return null;
   const raw = { ...mask, x, y, under, color };
   if (!angleDeg) return raw;
 
@@ -184,14 +195,14 @@ export function makeProbe(ref, text) {
     const width = m.width * spec.scaleX;
     if (width > w - 4 || m.height > h - 4 || width < ref.width * 0.65) return null;
     const origin = Math.round((w - width) / 2 + m.left * spec.scaleX) + phase;
-    const baseline = Math.round((h - m.height) / 2 + m.top);
+    const baseline = Math.round((h - m.height) / 2 + m.top) + (spec.rowShift || 0);
     ctx.clearRect(0, 0, w, h);
     if (spec.sampleScale) {
       const painted = paintSampled(ctx, spec.sampleScale, high => {
         high.fillStyle = color;
         setType(high, spec);
         paint(high, spec, text, origin, baseline);
-      }, buffers);
+      }, buffers, origin, baseline);
       if (!painted) return null;
     } else {
       ctx.fillStyle = color;

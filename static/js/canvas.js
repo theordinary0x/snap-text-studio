@@ -4,12 +4,14 @@
  * live preview matches export pixel-for-pixel without per-frame GPU readback stalls.
  */
 
-import { TouchView, ViewMotion, wheelFactor } from "./view-motion.js?v=dacc4072e32e";
-import { canBlendJpeg, jpegStamp } from "./jpeg-blend.js?v=dacc4072e32e";
-import { lineRaster, previewStyle, waitForLineRasters } from "./local-type.js?v=dacc4072e32e";
-import { applyStrokeProfile, sampleScale, strokeProfile } from "./stroke-fit.js?v=dacc4072e32e";
-import { paintSampled } from "./raster-fit.js?v=dacc4072e32e";
-import { ensurePatchImage, getCssFontStack, waitForPatchImage } from "./state.js?v=dacc4072e32e";
+import { TouchView, ViewMotion, wheelFactor } from "./view-motion.js?v=a598ad7aa698";
+import { canBlendJpeg, jpegStamp } from "./jpeg-blend.js?v=a598ad7aa698";
+import { lineRaster, previewStyle, waitForLineRasters } from "./local-type.js?v=a598ad7aa698";
+import { applyStrokeProfile, sampleScale, strokeProfile } from "./stroke-fit.js?v=a598ad7aa698";
+import { paintSampled } from "./raster-fit.js?v=a598ad7aa698";
+import { changedSpan } from "./text-cuts.js?v=a598ad7aa698";
+import { digitPlan, paintDigits } from "./digit-samples.js?v=a598ad7aa698";
+import { ensurePatchImage, getCssFontStack, waitForPatchImage } from "./state.js?v=a598ad7aa698";
 
 const HANDLE_SCREEN_RADIUS = 4;
 const ROTATE_HANDLE_OFFSET_PX = 24;
@@ -233,7 +235,8 @@ function _getOrBuildCachedLayerCanvas(state, layer, spec, cx, cy, noiseAmount, p
     spec.vertical ? 1 : 0,
     spec.calibrated ? 1 : 0,
     spec.raster ? layer.style.hints.localFace.faceId : "",
-    spec.profile?.kind, spec.profile?.amount, spec.profile?.mix, spec.sampleScale, spec.stemPx,
+    spec.profile?.kind, spec.profile?.amount, spec.profile?.mix, spec.profile?.edge, spec.profile?.tone, spec.profile?.jpegEdge,
+    spec.sampleScale, spec.stemPx,
     spec.alignBaseline ? 1 : 0,
     spec.baselineSampleText || "",
     spec.anchorX, spec.baselineOffset, cx - Math.floor(cx), cy - Math.floor(cy),
@@ -342,9 +345,10 @@ function _getOrBuildCachedLayerCanvas(state, layer, spec, cx, cy, noiseAmount, p
   const retain = reserve(plan, pixels);
   const scratch = retain ? document.createElement("canvas")
     : (plan.overflow ??= document.createElement("canvas"));
-  // The overflow surface is rewritten and sampled hundreds of times per
-  // frame on dense pages. Avoid repeatedly synchronizing its GPU backing.
-  const sctx = scratch.getContext("2d", { willReadFrequently: !retain });
+  // The probe is software-backed. GPU downsampling can produce appreciably
+  // thinner strokes at 3x, even on the same browser and the same glyphs.
+  const read = !retain || spec.sampleScale > 1 || !!spec.profile;
+  const sctx = scratch.getContext("2d", { willReadFrequently: read });
   if (!sctx) return null;
 
   function rasterize() {
@@ -356,8 +360,10 @@ function _getOrBuildCachedLayerCanvas(state, layer, spec, cx, cy, noiseAmount, p
     if (!retain) sctx.clearRect(0, 0, sw, sh);
     // Keep the subpixel phase of the document. A fractional bitmap origin
     // would interpolate the glyph edges for a second time.
-    const paint = ctx => _paintLines(ctx, originX + cx - Math.floor(cx), originY + cy - Math.floor(cy), spec);
-    if (spec.sampleScale === 1 || !paintSampled(sctx, spec.sampleScale, paint)) paint(sctx);
+    const ox = originX + cx - Math.floor(cx), oy = originY + cy - Math.floor(cy);
+    const paint = ctx => _paintLines(ctx, ox, oy, spec);
+    if (spec.sampleScale === 1 || !paintSampled(sctx, spec.sampleScale, paint, {},
+      ox + spec.anchorX, oy + spec.firstCenterY + spec.baselineOffset)) paint(sctx);
     if (spec.profile) applyStrokeProfile(sctx, sw, sh, spec.profile, spec.fillColor);
     if (spec.stemPx) {
       applyStrokeProfile(sctx, sw, sh, { kind: "edge", amount: spec.stemPx },
@@ -372,7 +378,8 @@ function _getOrBuildCachedLayerCanvas(state, layer, spec, cx, cy, noiseAmount, p
   // The tail shares one surface per render. Paint at draw time so deferred
   // JPEG export jobs never read another layer's pixels from that surface.
   if (!retain) return { rasterize, originX, originY };
-  const entry = { canvas: rasterize(), originX, originY, key, pixels };
+  const entry = { canvas: rasterize(), originX, originY, key, pixels,
+    jpegEdge: spec.profile?.jpegEdge, edgeColor: spec.fillColor };
   // Replace older cached entries for the same layer id to keep RAM bounded.
   const prefix = `${layer.id}\u0001`;
   let total = pixels;
@@ -390,7 +397,13 @@ function _getOrBuildCachedLayerCanvas(state, layer, spec, cx, cy, noiseAmount, p
   return entry;
 }
 
-function _drawSingleTextLayer(ctx, state, layer, onReady, pending, plan) {
+function clipSpan(ctx, span, height) {
+  ctx.beginPath();
+  ctx.rect(span.left, 0, span.right - span.left, height);
+  ctx.clip();
+}
+
+function _drawSingleTextLayer(ctx, state, layer, onReady, pending, plan, span) {
   const text = String(layer.text ?? "");
   if (!text) return;
 
@@ -415,7 +428,12 @@ function _drawSingleTextLayer(ctx, state, layer, onReady, pending, plan) {
   const align = style.align || "left";
   const valign = style.verticalAlign || "middle";
   const fontStyleKw = style.nativeItalic ? "italic" : "normal";
-  const cssFamily = getCssFontStack(state, style.fontId);
+  // Reuse a font stack within a frame. A font import invalidates it naturally.
+  let cssFamily = plan.stacks.get(style.fontId);
+  if (cssFamily === undefined) {
+    cssFamily = getCssFontStack(state, style.fontId);
+    plan.stacks.set(style.fontId, cssFamily);
+  }
   const fontDecl = `${fontStyleKw} ${fontWeight} ${fontSize}px ${cssFamily}`;
 
   const lines = text.split("\n");
@@ -475,6 +493,7 @@ function _drawSingleTextLayer(ctx, state, layer, onReady, pending, plan) {
     jpegStamp(entry, state, layer, x, y, onReady);
   function draw() {
     ctx.save();
+    if (span) clipSpan(ctx, span, state.imageHeight);
     ctx.globalAlpha = opacity;
     if (entry) ctx.drawImage(texture?.canvas || entry.canvas || entry.rasterize(), x, y);
     else _paintLines(ctx, cx, cy, spec);
@@ -495,12 +514,21 @@ export function renderDocument(ctx, state, {
   ctx.drawImage(state.imageEl, 0, 0, state.imageWidth, state.imageHeight);
   if (showOriginalOnly) return;
 
+  const spans = new Map(), digits = new Map();
   for (const layer of state.layers) {
     if (!layer.visible || !layer.enabled) continue;
     const erase = layer.erase;
     if (!erase?.patchDataUrl) continue;
     const patchImg = ensurePatchImage(state, erase.patchDataUrl, onPatchReady);
     if (patchImg) {
+      const sample = digitPlan(state, layer);
+      if (sample) digits.set(layer, sample);
+      const span = !sample && changedSpan(state, layer);
+      if (span) {
+        spans.set(layer, span);
+        ctx.save();
+        clipSpan(ctx, span, state.imageHeight);
+      }
       if (erase.clipRegions) {
         ctx.save();
         ctx.beginPath();
@@ -514,16 +542,23 @@ export function renderDocument(ctx, state, {
         ctx.clip();
       }
       ctx.drawImage(patchImg, erase.patchX, erase.patchY, erase.patchW, erase.patchH);
-      if (erase.clipRegions) ctx.restore();
+      if (erase.clipRegions || span) ctx.restore();
     }
   }
 
   // Reserve in document order every frame. An over-budget tail must not evict
   // the head and thereby schedule another round of asynchronous JPEG renders.
-  const plan = { slots: MAX_LAYER_CACHE_ENTRIES, pixels: MAX_CACHE_PIXELS };
+  const plan = { slots: MAX_LAYER_CACHE_ENTRIES, pixels: MAX_CACHE_PIXELS, stacks: new Map() };
   for (const layer of state.layers) {
     if (!layer.visible || !layer.enabled) continue;
-    _drawSingleTextLayer(ctx, state, layer, onPatchReady, pending, plan);
+    const sample = digits.get(layer);
+    if (sample) {
+      const draw = () => paintDigits(ctx, state, sample);
+      if (pending) pending.push({ draw });
+      else draw();
+      continue;
+    }
+    _drawSingleTextLayer(ctx, state, layer, onPatchReady, pending, plan, spans.get(layer));
   }
 }
 
@@ -675,11 +710,13 @@ export class CanvasStageController {
         this.motion.target = null;
         if (fit && (fitting || (zoom === fit.zoom && panX === fit.panX && panY === fit.panY))) {
           this.fitToViewport();
+          this.callbacks.onViewportResize?.();
           return;
         }
         // Preserve the point under the viewport center after a manual zoom or pan.
         this.state.panX += (this._stageW - oldWidth) / 2;
         this.state.panY += (this._stageH - oldHeight) / 2;
+        this.callbacks.onViewportResize?.();
       }
       this.render();
     });
@@ -881,7 +918,10 @@ export class CanvasStageController {
 
     renderDocument(ctx, this.state, {
       showOriginalOnly: showOrig,
-      onPatchReady: () => this.requestRender(),
+      onPatchReady: () => {
+        this.requestRender();
+        this.callbacks.onLayerReady?.();
+      },
     });
 
     if (this.state.splitView && !showOrig) {

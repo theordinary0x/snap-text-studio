@@ -42,6 +42,9 @@ function category(name) {
 }
 
 function context(w, h) {
+  if (typeof document === "undefined") {
+    return new OffscreenCanvas(w, h).getContext("2d", { willReadFrequently: true });
+  }
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
@@ -100,7 +103,7 @@ function scan() {
   return found;
 }
 
-function families() {
+export function families() {
   return [...(system ??= scan()), ...bundled, ...custom.values()];
 }
 
@@ -256,11 +259,19 @@ function thumbnail(source, ink, color) {
   const data = ctx.getImageData(0, 0, w, h).data;
   const fg = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
   const bg = fg.map((v, c) => {
-    const samples = [];
-    for (let i = c; i < data.length; i += 4) samples.push(data[i]);
-    samples.sort((a, b) => a - b);
-    const lo = samples[Math.floor(samples.length * 0.12)];
-    const hi = samples[Math.floor(samples.length * 0.88)];
+    // Only two ranks are needed. This thumbnail has at most 192 × 36 pixels.
+    const counts = new Uint16Array(256);
+    for (let i = c; i < data.length; i += 4) counts[data[i]]++;
+    function at(fraction) {
+      let rank = Math.floor(w * h * fraction);
+      for (let i = 0; i < counts.length; i++) {
+        if (rank < counts[i]) return i;
+        rank -= counts[i];
+      }
+      return 255;
+    }
+    const lo = at(0.12);
+    const hi = at(0.88);
     return Math.abs(lo - v) > Math.abs(hi - v) ? lo : hi;
   });
   const [r, g, b] = fg.map((v, i) => v - bg[i]);
@@ -276,11 +287,12 @@ function thumbnail(source, ink, color) {
   const bgColor = "#" + bg.map(v => v.toString(16).padStart(2, "0")).join("");
   const rw = Math.min(1600, Math.ceil(ink.w * 1.6) + 16);
   const rh = Math.min(360, Math.ceil(ink.h * 1.6) + 16);
-  return { ctx, raster: context(rw, rh), w, h, alpha, energy, mass, bgColor };
+  return { rw, rh, w, h, alpha, energy, mass, bgColor };
 }
 
-function probe(ref, text, ink, fam, fontWeight) {
-  const { raster: ctx, w, h, alpha, energy } = ref;
+function probe(ref, text, ink, fam, fontWeight, hi = false) {
+  const { w, h, alpha, energy } = ref;
+  const ctx = hi ? ref.high : ref.raster;
   // Only catalogue names and generated CSS identifiers reach the font parser.
   const names = fam.source !== "system" ? [fam.cssFamily] : fam.localNames;
   let fallback = "sans-serif";
@@ -303,14 +315,17 @@ function probe(ref, text, ink, fam, fontWeight) {
   if (!base.width || !base.height) return null;
   const fromW = ink.w * 64 / base.width, fromH = ink.h * 64 / base.height;
   const fitWidth = text.length > 1 && Math.abs(fromW - fromH) <= Math.max(3, 0.12 * fromH);
-  const fontSize = clamp(Math.round(fitWidth ? fromW : fromH), 6, 512);
-  const m = metrics(fontSize);
+  const estimate = fitWidth ? fromW : fromH;
+  const fontSize = clamp(hi ? Math.round(estimate*4)/4 : Math.round(estimate), 6, 512);
+  const m = hi ? base : metrics(fontSize);
+  const k = hi ? fontSize / 64 : 1;
   if (!m.width || !m.height) return null;
   // Rasterize at natural size before resizing. Scaling the text context
   // changes hinting and gives a misleading stroke width at small sizes.
   const rw = Math.round(m.width), rh = Math.round(m.height);
   if (rw < 1 || rh < 1) return null;
   ref.ctx.clearRect(0, 0, w, h);
+  ref.ctx.imageSmoothingQuality = hi ? "high" : "low";
   if (rw <= ctx.canvas.width && rh <= ctx.canvas.height) {
     ctx.clearRect(0, 0, rw + 1, rh + 1);
     ctx.fillText(text, m.left, m.top);
@@ -330,17 +345,99 @@ function probe(ref, text, ink, fam, fontWeight) {
     total += data[i] ** 2;
     mass += data[i];
   }
-  const scale = ink.w / m.width;
-  const distortion = Math.abs(Math.log(scale)) + Math.abs(Math.log(ink.h / m.height));
+  const scale = ink.w / (m.width*k);
+  const distortion = Math.abs(Math.log(scale)) + Math.abs(Math.log(ink.h / (m.height*k)));
   const density = Math.abs(mass - ref.mass) / Math.max(1, mass + ref.mass);
   const score = 2 * dot / Math.max(1, total) - 0.18 * distortion - 0.42 * density;
   return {
     fontId: fam.id, fontSize, fontWeight, scaleX: clamp(scale, 0.65, 1.5),
-    score, mass, left: m.left, top: m.top, nativeItalic: false, letterSpacing: 0, slantDeg: 0,
+    score, mass, left: m.left*k, top: m.top*k, nativeItalic: false, letterSpacing: 0, slantDeg: 0,
   };
 }
 
-export function seedStyle(ctx, text, box, inkBox, color) {
+// One-pixel stems change substantially with native hinting. For uncertain
+// small labels, also compare an outline drawn large and reduced to the crop.
+function thinInk(ref) {
+  const { alpha, w } = ref;
+  let area = 0, perimeter = 0;
+  for (let i = 0; i < alpha.length; i++) {
+    const a = alpha[i];
+    if (a <= 25) continue;
+    area += a;
+    perimeter += 4 * a;
+    if (i % w && alpha[i - 1] > 25) perimeter -= 2 * Math.min(a, alpha[i - 1]);
+    if (i >= w && alpha[i - w] > 25) perimeter -= 2 * Math.min(a, alpha[i - w]);
+  }
+  return area > 0 && 2 * area < 1.6 * perimeter;
+}
+
+function reducedProbes(ref, sample, ink, list, trials) {
+  if (!trials.length || trials[0].score >= 0.92 || !thinInk(ref)) return trials;
+  ref.high ??= context(1600, 96);
+  const refined = trials.map(seed => {
+    const family = list.find(f => f.id === seed.fontId);
+    if (!family.isVariable) return seed;
+    let best = seed;
+    for (const delta of [0, -50, -100, 50]) {
+      const weight = seed.fontWeight + delta;
+      if (weight < family.weightMin || weight > family.weightMax) continue;
+      const variant = probe(ref, sample, ink, family, weight, true);
+      if (variant && variant.score > best.score) best = variant;
+    }
+    delete best.mass;
+    return best;
+  }).sort((a, b) => b.score - a.score);
+  return refined[0].score >= trials[0].score + 0.025 ? refined : trials;
+}
+
+// A single string can fit both tabular and proportional figures. Check whether
+// that same face can explain the widths of earlier numbers from this column.
+const numberRows = new WeakMap();
+
+function compareNumberWidths(ctx, ref, sample, ink, color, list, trials) {
+  if (ref.h < 12 || ref.w !== ink.w || trials.length <= 2 ||
+      !/^[0-9.,:]{4,14}$/.test(sample)) return;
+  const rows = numberRows.get(ctx) ?? [];
+  const mask = sample.replace(/\d/g, "#");
+  const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+  const nearby = rows.filter(row => {
+    const prev = row.ink;
+    if (row.mask !== mask || row.sample === sample || Math.abs(prev.h - ink.h) > 1 ||
+        ink.y - prev.y <= 3 * ink.h || rgb.some((v, i) => Math.abs(v - row.rgb[i]) >= 18)) return false;
+    const dx = prev.x - ink.x, dw = prev.w - ink.w;
+    return Math.min(Math.abs(dx), Math.abs(dx + dw / 2), Math.abs(dx + dw)) <= ink.h * 0.32;
+  }).slice(-8);
+  if (!rows.some(row => row.ink.x === ink.x && row.ink.y === ink.y)) {
+    rows.push({ ink, sample, mask, rgb });
+    if (rows.length > 48) rows.shift();
+    numberRows.set(ctx, rows);
+  }
+  if (nearby.length < 3) return;
+  const meter = context(1, 1);
+  const floor = trials[0].score - 0.18;
+  const width = text => {
+    const m = meter.measureText(text);
+    return m.actualBoundingBoxLeft + m.actualBoundingBoxRight;
+  };
+  for (const trial of trials.slice(0, 14)) {
+    if (trial.score < floor) break;
+    const family = list.find(f => f.id === trial.fontId);
+    meter.font = trial.fontWeight + ' 96px "' + family.cssFamily + '"';
+    const own = width(sample);
+    if (!own) continue;
+    let error = 0;
+    for (const row of nearby) {
+      const expected = width(row.sample) * ink.w / own;
+      error += clamp(Math.abs(expected - row.ink.w) - 1.25, 0, 8);
+    }
+    trial.score -= Math.min(0.17, 0.75 * error / (nearby.length * ink.h));
+  }
+  trials.sort((a, b) => b.score - a.score);
+}
+
+const isFixed = f => f.source === "bundled" && !f.isVariable;
+
+export function prepareSeed(ctx, text, box, inkBox, color) {
   const ink = inkBox?.w > 0 && inkBox?.h > 0 ? inkBox : box;
   const original = String(text || "").trim();
   const numeric = narrowNumbers(original);
@@ -350,11 +447,28 @@ export function seedStyle(ctx, text, box, inkBox, color) {
   const vertical = hasCjk && sample.length > 1 && ink.h > ink.w * 1.65;
   // Mixed UI labels often use a Latin face with CJK fallback in one CSS run.
   const mixed = hasCjk && /[0-9A-Za-z]/.test(sample);
-  const list = families().filter(f => !hasCjk || f.supportsCjk || mixed);
   const ref = thumbnail(ctx, ink, color);
-  const trials = [];
+  return { original, sample, numeric, ink, vertical, mixed, hasCjk, preferCondensed, ref };
+}
+
+function suitableFonts(catalog, { hasCjk, mixed }) {
+  return catalog.filter(f => !hasCjk || f.supportsCjk || mixed);
+}
+
+export function probeFonts(seed, catalog) {
+  const { original, sample, numeric, ink, vertical, hasCjk, preferCondensed } = seed;
+  const list = suitableFonts(catalog, seed);
+  const { w, h, rw, rh } = seed.ref;
+  const ref = { ...seed.ref, ctx: context(w, h), raster: context(rw, rh) };
+  let trials = [];
   if (sample && !vertical && original.length <= 128 && !/[\r\n]/.test(sample)) {
+    // Short numeric strings can look alike across different condensed
+    // families. Require a more decisive match for a fixed digit face.
+    const enoughLetters = (sample.match(/[a-z]/ig) || []).length >= 4 && !hasCjk;
+    const fixedTrials = [];
     for (const fam of list.slice(0, 64)) {
+      const fixed = isFixed(fam);
+      if (fixed && !enoughLetters && !(numeric && sample.length >= 3)) continue;
       let best = null;
       let minWeight = 1, maxWeight = 1000;
       for (const weight of weightsFor(fam)) {
@@ -372,14 +486,43 @@ export function seedStyle(ctx, text, box, inkBox, color) {
       }
       if (best) {
         delete best.mass;
+        if (fixed) {
+          ref.high ??= context(1600, 96);
+          const reduced = probe(ref, sample, ink, fam, fam.weightMin, true);
+          fixedTrials.push(reduced && reduced.score > best.score ? reduced : best);
+        } else trials.push(best);
+      }
+    }
+    if (fixedTrials.length) {
+      const bestExisting = Math.max(0, ...trials.map(p => p.score));
+      // Only shortlist a fixed weight when it explains the outline at
+      // least as well as the other faces within the thumbnail's precision.
+      for (const best of fixedTrials) {
+        if (best.score < 0.85 || best.score < bestExisting - 0.025) continue;
+        if (numeric && (best.score < 0.93 || best.score < bestExisting + 0.02)) continue;
+        delete best.mass;
         trials.push(best);
       }
     }
     trials.sort((a, b) => b.score - a.score);
+    if (!hasCjk && /[a-z]/i.test(sample) && ink.h <= 26 && ink.w <= 192) {
+      trials = reducedProbes(ref, sample, ink, list, trials);
+    }
   }
+  return trials;
+}
+
+export function seedStyle(ctx, text, box, inkBox, color, seed, matches) {
+  seed ??= prepareSeed(ctx, text, box, inkBox, color);
+  const { original, sample, numeric, ink, vertical, hasCjk, preferCondensed, ref } = seed;
+  const catalog = families();
+  const list = suitableFonts(catalog, seed);
+  const trials = matches ?? probeFonts(seed, catalog);
+  // Consult other rows in reading order even if worker replies arrive out of order.
+  if (numeric) compareNumberWidths(ctx, ref, sample, ink, color, list, trials);
   const probes = trials.slice(0, 8);
   const winner = probes[0];
-  const ids = [...new Set([...trials.map(t => t.fontId), ...list.map(f => f.id)])].slice(0, 24);
+  const ids = [...new Set([...trials.map(t => t.fontId), ...list.filter(f => !isFixed(f)).map(f => f.id)])].slice(0, 24);
   const fontSize = winner?.fontSize ?? clamp(Math.round(vertical ? ink.w : ink.h * 0.95), 6, 512);
   const scaleX = winner?.scaleX ?? 1;
   const family = list.find(f => f.id === ids[0]);

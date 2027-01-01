@@ -165,6 +165,39 @@ function spreadEdges(src, model, distance, w, h, soft) {
   }
 }
 
+// The distance field is no longer needed, so reusing its storage is safe.
+// Only use for automatic upright, solid or gradient JPEG repairs.
+function protectOuterInk(model, inside, residual, ink, distance, w, h, left, top, right, bottom) {
+  const queue = new Int32Array(distance.buffer);
+  let tail = 0;
+  // Ringing can join adjacent glyphs. Start well outside the selection so a
+  // slightly clipped stem has no strong seed of its own.
+  for (let i = 0; i < w*h; ++i) {
+    if (inside[i] || residual[i] < 40) continue;
+    const x = i % w, y = Math.floor(i/w);
+    if (x > left-4 && x < right+3 && y > top-4 && y < bottom+3) continue;
+    queue[tail++] = i;
+    ink[i] = 4;
+  }
+  for (let head = 0; head < tail; ++head) {
+    const i = queue[head], x = i % w;
+    model[4*i+3] = 0;
+    for (let row = i-w; row <= i+w; row += w) {
+      if (row < 0 || row >= w*h) continue;
+      for (let j = row-(x > 0); j <= row+(x < w-1); ++j) {
+        if (inside[j] || ink[j] === 4 || residual[j] < 7) continue;
+        // Protect one antialiased pixel around strong edges, but never let a
+        // weak trail connect one character to the next.
+        model[4*j+3] = 0;
+        if (residual[j] >= 25) {
+          ink[j] = 4;
+          queue[tail++] = j;
+        }
+      }
+    }
+  }
+}
+
 /** Synchronous, in native image pixels. Does not change the source canvas. */
 export function repair(ctx, region) {
   const { box } = region;
@@ -300,6 +333,10 @@ export function repair(ctx, region) {
     t = Math.min(t,y); b = Math.max(b,y);
   }
   if (local && r >= l) spreadEdges(src,model,distance,w,h,effectiveMode === "ns");
+  if (region.jpegQuality && !rect && !override && mode === "auto" && !angle && r >= l &&
+      (effectiveMode === "solid" || effectiveMode === "gradient")) {
+    protectOuterInk(model, inside, residual, ink, distance, w, h, left, top, right, bottom);
+  }
   if (r < l) l = r = t = b = 0;
   const canvas = document.createElement("canvas");
   canvas.width = r-l+1; canvas.height = b-t+1;

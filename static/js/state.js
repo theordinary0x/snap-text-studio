@@ -104,6 +104,11 @@ export function setFonts(state, families) {
   }
 }
 
+export function fixedWeight(family) {
+  return family?.source === "bundled" && family.weightMin === family.weightMax
+    ? family.weightMin : null;
+}
+
 export function getCssFontStack(state, fontId) {
   const fam = fontId ? state.fontById.get(fontId) : null;
   if (!fam) {

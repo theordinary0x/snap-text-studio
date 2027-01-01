@@ -1,6 +1,6 @@
 // Keep inference off the UI thread. Only model and runtime files travel over HTTP.
 import * as ort from "../../../engine/ort.wasm.min.mjs";
-import { init, warpDet } from "../../../engine/esearch-ocr.js";
+import { init, warpDet } from "../../../engine/esearch-ocr.js?v=a598ad7aa698";
 
 const engineBase = new URL("../../../engine/", import.meta.url);
 const asset = name => new URL(name, engineBase).href;

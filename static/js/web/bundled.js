@@ -1,6 +1,6 @@
-import { setBundledFamilies } from "./fonts.js?v=dacc4072e32e";
+import { setBundledFamilies } from "./fonts.js?v=a598ad7aa698";
 
-// Only Latin/number subsets of OFL variable faces. Each gets a private CSS name:
+// Only Latin/number subsets of OFL faces. Each gets a private CSS name:
 // an installed single-weight font with the same name must not shadow the axis.
 const faces = [
   ["Inter", 100, 900],
@@ -13,24 +13,37 @@ const faces = [
   ["Archivo Narrow", 400, 700, "condensed"],
   ["Plus Jakarta Sans", 200, 800],
   ["Antonio", 100, 700, "condensed"],
+  ["Barlow Condensed", 700, 700, "condensed"],
+  ["Fira Sans Condensed", 500, 500, "condensed"],
 ];
 
 let ready;
+const sources = [];
+
+export function workerFaces() {
+  return sources;
+}
 
 async function register() {
   const loaded = new Map();
   const pending = faces.map(async ([family, weightMin, weightMax, category = "sans"]) => {
     const name = family.toLowerCase().replaceAll(" ", "-");
     const cssFamily = "SnapVF-" + name;
-    const url = new URL("../../fonts/" + name + ".woff2", import.meta.url);
-    const face = new FontFace(cssFamily, 'url("' + url.href + '")', {
-      weight: weightMin + " " + weightMax,
-    });
+    const fixed = weightMin === weightMax;
+    const file = fixed ? name + "-" + weightMin : name;
+    const url = new URL("../../fonts/" + file + ".woff2", import.meta.url);
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("无法加载 " + family);
+    // Register the same subset in each matcher, without fetching it again.
+    // A lone static face must not acquire synthetic bold during calibration.
+    const weight = fixed ? "100 900" : weightMin + " " + weightMax;
+    const source = { cssFamily, bytes: await response.arrayBuffer(), weight };
+    const face = new FontFace(cssFamily, source.bytes, { weight });
     await face.load();
-    loaded.set(family, { face, entry: {
+    loaded.set(family, { source, face, entry: {
       id: "bundled-" + name, family, displayName: family, cssFamily,
       source: "bundled", serveMode: "url", faces: [], category,
-      supportsDigits: true, supportsCjk: false, isVariable: true,
+      supportsDigits: true, supportsCjk: false, isVariable: !fixed,
       weightMin, weightMax, widthMin: 100, widthMax: 100,
     } });
   });
@@ -47,6 +60,7 @@ async function register() {
     const item = loaded.get(family);
     if (!item) continue;
     document.fonts.add(item.face);
+    sources.push(item.source);
     entries.push(item.entry);
   }
   setBundledFamilies(entries);

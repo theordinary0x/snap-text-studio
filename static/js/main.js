@@ -1,24 +1,27 @@
-import { request as fetch } from "./web/api.js?v=dacc4072e32e";
+import { request as fetch } from "./web/api.js?v=a598ad7aa698";
 /**
  * Application bootstrap, API integration, keyboard shortcuts, and editing workflows.
  */
 
-import "./feedback.js?v=dacc4072e32e";
-import { calibrateLayers } from "./calibration.js?v=dacc4072e32e";
-import { bindSourceDialog } from "./source-dialog.js?v=dacc4072e32e";
-import { CanvasStageController, computeFitOriginalScaleX } from "./canvas.js?v=dacc4072e32e";
+import "./feedback.js?v=a598ad7aa698";
+import { calibrateLayers } from "./calibration.js?v=a598ad7aa698";
+import { finishFontJobs } from "./font-jobs.js?v=a598ad7aa698";
+import { bindSourceDialog } from "./source-dialog.js?v=a598ad7aa698";
+import { bindDetailComparison } from "./detail-compare.js?v=a598ad7aa698";
+import { CanvasStageController, computeFitOriginalScaleX } from "./canvas.js?v=a598ad7aa698";
 import {
   applyHistoryStep,
   charVisualWeight,
   computeSplitSegments,
   createInitialState,
   deepClone,
+  fixedWeight,
   getPrimarySelectedLayer,
   prunePatchCache,
   pushHistory,
   setFonts,
   sourceSegments,
-} from "./state.js?v=dacc4072e32e";
+} from "./state.js?v=a598ad7aa698";
 import {
   renderFontManagerList,
   renderFontPickerList,
@@ -34,10 +37,11 @@ import {
   syncToastHost,
   updateToolbar,
   updateViewStatus,
-} from "./ui.js?v=dacc4072e32e";
+} from "./ui.js?v=a598ad7aa698";
 
 const state = createInitialState();
 let stage;
+let updateDetail;
 const inpaintTimers = new Map(); // layerId -> timerId
 const inpaintJobs = new Map(); // layerId -> { controller, promise }
 const loadedFontFaces = new Map(); // fontKey -> FontFace
@@ -77,6 +81,7 @@ function setBusy(visible, message = "正在处理…") {
   el.hidden = !busyActive;
   el.querySelector(".scan-preview").replaceChildren();
   document.getElementById("busy-detail").textContent = "";
+  document.getElementById("busy-progress").hidden = true;
   const shell = document.querySelector(".app-shell");
   if (shell) shell.inert = busyActive;
 }
@@ -175,16 +180,20 @@ const paneButtons = document.querySelectorAll("[data-pane]");
 
 function showPane(name) {
   workspace.dataset.active = name;
+  if (name === "props") updateDetail?.();
   for (const button of paneButtons) {
     const attr = button.dataset.pane === "canvas" ? "aria-pressed" : "aria-expanded";
     button.setAttribute(attr, String(button.dataset.pane === name));
   }
-  if (name === "props" && narrow.matches) {
-    const panel = document.getElementById("prop-panel");
-    const bottom = matchMedia("(max-width: 560px)").matches;
-    stage?.revealLayer(getPrimarySelectedLayer(state),
-      bottom ? panel.offsetHeight : 0, bottom ? 0 : panel.offsetWidth);
-  }
+  revealAboveInspector();
+}
+
+function revealAboveInspector() {
+  if (workspace.dataset.active !== "props" || !narrow.matches) return;
+  const panel = document.getElementById("prop-panel");
+  const bottom = matchMedia("(max-width: 560px)").matches;
+  stage?.revealLayer(getPrimarySelectedLayer(state),
+    bottom ? panel.offsetHeight : 0, bottom ? 0 : panel.offsetWidth);
 }
 
 for (const button of paneButtons) {
@@ -219,6 +228,7 @@ function refreshUI({ layers = true, inspector = true, fontPicker = false } = {})
     });
   }
   if (inspector) renderInspector(state);
+  updateDetail?.();
   if (fontPicker && !document.getElementById("font-picker-panel").hidden) {
     renderFontPickerList(state, onPickFont, ensureFontsLoadedBatch);
   }
@@ -563,8 +573,19 @@ async function loadImageFile(file, { runOcr = null } = {}) {
 
     if (state.layers.length) {
       message.textContent = "正在校准字形和位置…";
+      const progress = document.getElementById("busy-progress");
+      let lastReport = -Infinity;
+      const onProgress = (done, total) => {
+        const now = performance.now();
+        if (mySeq !== imageLoadSeq || total < 4 || (done < total && now - lastReport < 100)) return;
+        lastReport = now;
+        progress.max = total;
+        progress.value = done;
+        progress.hidden = false;
+        message.textContent = `正在校准字形和位置  ${done} / ${total}`;
+      };
       await calibrateLayers(state, stage.sourcePixels, state.layers, ensureFontLoaded,
-        controller.signal, { checkTilt: true });
+        controller.signal, { checkTilt: true, onProgress });
       if (mySeq !== imageLoadSeq) return;
       for (const layer of state.layers) delete layer.style.hints?.probes;
     }
@@ -586,6 +607,7 @@ async function loadImageFile(file, { runOcr = null } = {}) {
     if (err.name === "AbortError") return;
     showToast(`加载失败：${err.message}`, "error");
   } finally {
+    finishFontJobs(controller.signal);
     if (mySeq === imageLoadSeq) {
       imageLoadAbort = null;
       setBusy(false);
@@ -1008,6 +1030,7 @@ function clearRegistration(style) {
     delete style.hints.referenceSize;
     delete style.hints.localFace;
     delete style.hints.strokeFit;
+    delete style.hints.sourceCuts;
     delete style.hints.sampleFit;
     delete style.hints.matchIou;
   }
@@ -1134,6 +1157,7 @@ function applyStylePreset(presetKey) {
     l.style.strokeColor = "#ffffff";
     l.style.strokeWidth = 2.2;
   }
+  l.style.fontWeight = fixedWeight(state.fontById.get(l.style.fontId)) ?? l.style.fontWeight;
   _enableLayer(l, { refreshLayers: true });
   ensureFontLoaded(l.style.fontId);
   pushHistory(state);
@@ -1222,6 +1246,7 @@ async function onPickFont(fontId) {
   if (!layer) return;
   if (layer.style.fontId !== fontId) clearRegistration(layer.style);
   layer.style.fontId = fontId;
+  layer.style.fontWeight = fixedWeight(state.fontById.get(fontId)) ?? layer.style.fontWeight;
   delete layer.enabledByTyping;
   layer.enabled = true;
   _closeFontPicker();
@@ -1810,7 +1835,7 @@ function bindEvents() {
     textDirtyCommitTimer = setTimeout(() => {
       _commitDirtyTextIfAny();
     }, 450);
-    const synced = !enabledChanged && syncLayerText(state, l);
+    const synced = syncLayerText(state, l, enabledChanged);
     refreshUI({ layers: !synced, inspector: false, fontPicker: false });
   });
   propText.addEventListener("change", () => {
@@ -2562,12 +2587,15 @@ function init() {
         refreshUI({ layers: false, inspector: true });
       },
       onViewChange: () => updateViewStatus(state),
+      onViewportResize: revealAboveInspector,
+      onLayerReady: () => updateDetail?.(),
       onCursorInfo: (ix, iy, hex) => {
         const el = document.getElementById("status-cursor-info");
         el.textContent = ix !== null ? `(${ix}, ${iy}) ${hex || ""}` : "";
       },
     },
   );
+  updateDetail = bindDetailComparison(state, stage);
   bindEvents();
   syncAllSliderTracks();
   updateToolbar(state);

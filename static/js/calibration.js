@@ -1,9 +1,14 @@
 /** Refine FreeType's shortlist with the rasterizer that will actually export the text. */
-import { getCssFontStack, waitForPatchImage } from "./state.js?v=dacc4072e32e";
-import { fitColor, makeProbe, readReference, refineInk, refineRotation } from "./raster-fit.js?v=dacc4072e32e";
-import { canBlendJpeg, jpegColor } from "./jpeg-blend.js?v=dacc4072e32e";
-import { chooseRaster } from "./local-type.js?v=dacc4072e32e";
-import { fitStrokes, matchesToneCurve, sampleProfile } from "./stroke-fit.js?v=dacc4072e32e";
+import { fixedWeight, getCssFontStack, waitForPatchImage } from "./state.js?v=a598ad7aa698";
+import { fitColor, makeProbe, readContext, readReference, refineInk, refineRotation } from "./raster-fit.js?v=a598ad7aa698";
+import { changesDigitWidths, columnNumbers } from "./number-layout.js?v=a598ad7aa698";
+import { canBlendJpeg, jpegColor, refineChroma } from "./jpeg-blend.js?v=a598ad7aa698";
+import { chooseRaster } from "./local-type.js?v=a598ad7aa698";
+import { cutSignature, sourceCuts } from "./text-cuts.js?v=a598ad7aa698";
+import { fontJobs } from "./font-jobs.js?v=a598ad7aa698";
+import { supportingFont, trySupportedFont } from "./font-evidence.js?v=a598ad7aa698";
+import { digitSource, rememberColumns } from "./digit-samples.js?v=a598ad7aa698";
+import { fitStrokes, matchesToneCurve, sampleProfile, verifyStrokes } from "./stroke-fit.js?v=a598ad7aa698";
 
 function candidates(state, style) {
   const small = style.fontSize <= 25;
@@ -14,6 +19,7 @@ function candidates(state, style) {
     : ["Arial", "Segoe UI", "Roboto", "Inter"];
   if (small && !style.hints?.hasCjk) {
     common.push("Microsoft YaHei", "Noto Sans SC", "Calibri", "Times New Roman");
+    if (style.hints?.isNumericOnly) common.push("Verdana");
   }
   for (const name of common) {
     const fam = state.fonts.find((f) => f.family === name);
@@ -65,6 +71,26 @@ function naturalWeight(ref, winner, family, compare) {
   return best;
 }
 
+// Colourful ink has enough signal to estimate all channels directly. With
+// near-neutral ink keep the ordinary luminance estimate.
+function useChroma(state, layer, color) {
+  if (!canBlendJpeg(state, layer)) return false;
+  const bg = layer.erase.bgColor;
+  const delta = [1, 3, 5].map(i =>
+    parseInt(color.slice(i, i + 2), 16) - parseInt(bg.slice(i, i + 2), 16));
+  return Math.max(...delta) - Math.min(...delta) >= 40;
+}
+
+function nearbyWeights(family, weight, vary) {
+  const values = new Set([weight]);
+  if (vary) {
+    for (const w of [weight - 50, weight + 50]) {
+      if (w >= family.weightMin && w <= family.weightMax) values.add(w);
+    }
+  }
+  return values;
+}
+
 function solve(state, layer, ref, fonts, text, quick = false) {
   const { style, box } = layer;
   const { compare, metrics } = makeProbe(ref, text);
@@ -84,8 +110,11 @@ function solve(state, layer, ref, fonts, text, quick = false) {
 
   function evaluate(spec, phase) {
     if (spec.fontSize < 6 || spec.fontSize > 512 || spec.scaleX < 0.5 || spec.scaleX > 1.6) return;
+    const fixed = fixedWeight(state.fontById.get(spec.fontId));
+    if (fixed && fixed !== spec.fontWeight) spec = { ...spec, fontWeight: fixed };
     const key = [spec.fontId, spec.fontSize, spec.fontWeight, spec.scaleX, spec.letterSpacing,
-      spec.slantDeg, spec.nativeItalic, spec.blurPx, spec.sampleScale, spec.edgeMix, phase].join("/");
+      spec.slantDeg, spec.nativeItalic, spec.blurPx, spec.sampleScale, spec.edgeMix,
+      spec.rowShift || 0, phase].join("/");
     if (seen.has(key)) return;
     seen.add(key);
     const fit = compare(spec, phase);
@@ -148,6 +177,93 @@ function solve(state, layer, ref, fonts, text, quick = false) {
     }
   }
 
+  // A resized screenshot may have a fractional baseline. Check both axes,
+  // keeping the selected phase in the fitted origin, not in the CSS size.
+  function tryGrid(spec, scales, phases) {
+    for (const sampleScale of scales) {
+      for (let row = 0; row < sampleScale; row++) {
+        const trial = { ...spec, sampleScale, rowShift: row / sampleScale };
+        for (const phase of phases) evaluate(trial, phase);
+      }
+    }
+  }
+
+  function tryFractionalSizes() {
+    const bases = new Set([fonts[0], state.fontById.get(winner.spec.fontId)]);
+    for (const family of bases) {
+      const seed = seedFor(state, style, family);
+      const top = leaders.get(family.id);
+      if (!top || top.rank < winner.rank - 0.15) continue;
+      const base = { ...seed, scaleX: 1, letterSpacing: 0, sampleScale: 2 };
+      const estimate = 90 * ref.width / metrics({ ...base, fontSize: 90 }).width;
+      if (Math.abs(estimate - seed.fontSize) > Math.max(3, seed.fontSize * 0.14)) continue;
+      const center = Math.round(estimate * 4) / 4;
+      const sizes = new Set([seed.fontSize, top.spec.fontSize, center,
+        center - 0.25, center + 0.25, center - 0.5, center + 0.5]);
+      const weights = nearbyWeights(family, seed.fontWeight, family.isVariable);
+      weights.add(top.spec.fontWeight);
+      for (const fontWeight of weights) {
+        if (fontWeight < family.weightMin || fontWeight > family.weightMax) continue;
+        for (const fontSize of sizes) {
+          const spec = { ...base, fontSize, fontWeight };
+          const m = metrics(spec);
+          if (Math.abs(m.width - ref.width) <= 4 && Math.abs(m.height - ref.height) <= 3) consider(spec);
+        }
+      }
+    }
+  }
+
+  function tryResizedWord(base) {
+    const family = state.fontById.get(base.fontId);
+    for (const fontWeight of nearbyWeights(family, base.fontWeight, family.isVariable || style.hints?.hasCjk)) {
+      const upright = { ...base, fontWeight, scaleX: 1, letterSpacing: 0 };
+      const estimate = 96 * ref.width / metrics({ ...upright, fontSize: 96 }).width;
+      for (const fontSize of new Set([base.fontSize, Math.round(estimate * 4) / 4])) {
+        const spec = fontSize === base.fontSize ? { ...base, fontWeight } : { ...upright, fontSize };
+        const m = metrics(spec);
+        if (Math.abs(m.height - ref.height) > 3 || Math.abs(m.width * spec.scaleX - ref.width) > 3) continue;
+        tryGrid(spec, [1.25, 1.5, 1.75, 2], [0, 0.5]);
+      }
+    }
+  }
+
+  // At small sizes a thin system face can be eliminated by the first
+  // hinted bitmap. Check natural advances before accepting a stretched
+  // substitute. For Han text a full em per character is a better estimate.
+  function trySmallLabel() {
+    const han = /^\p{Script=Han}{2,12}$/u.test(text);
+    if (han ? winner.fit.score >= 0.918 : !/^[a-z][a-z ]{2,22}$/i.test(text)) return;
+    const previous = winner;
+    const common = han ? ["Microsoft YaHei", "Noto Sans SC"] : ["Segoe UI"];
+    const keys = new Set([winner.spec.fontId]);
+    for (const f of fonts) if (common.includes(f.family)) keys.add(f.id);
+    for (const key of keys) {
+      const item = leaders.get(key);
+      if (!item || item.rank < winner.rank - 0.18) continue;
+      const family = state.fontById.get(key);
+      const base = { ...item.spec, scaleX: 1, letterSpacing: 0, nativeItalic: false, slantDeg: 0, blurPx: 0 };
+      const weights = new Set([item.spec.fontWeight]);
+      if (han) weights.add(400);
+      if (family.family === "Segoe UI") {
+        for (const w of ref.stem < 1.75 ? [300, 350, 400] : [400, 600, 700]) weights.add(w);
+      }
+      for (const fontWeight of weights) {
+        if (fontWeight < family.weightMin || fontWeight > family.weightMax) continue;
+        const m = metrics({ ...base, fontWeight, fontSize: 120 });
+        if (!m.width) continue;
+        const estimate = han ? (ref.width + 1) / Array.from(text).length : 120 * ref.width / m.width;
+        if (Math.abs(m.height * estimate / 120 - ref.height) > 3.5) continue;
+        const center = Math.round(estimate * 4) / 4;
+        for (const shift of [0, -0.25, 0.25, -0.5, 0.5]) {
+          const spec = { ...base, fontWeight, fontSize: center + shift };
+          if (spec.fontSize < 6 || Math.abs(metrics(spec).width - ref.width) > 4) continue;
+          tryGrid(spec, [1.25, 1.5, 1.75, 2], [0, 0.5]);
+        }
+      }
+    }
+    if (winner.rank < previous.rank + 0.008) winner = previous;
+  }
+
   for (const family of fonts) {
     const seed = seedFor(state, style, family);
     consider(seed);
@@ -198,7 +314,13 @@ function solve(state, layer, ref, fonts, text, quick = false) {
       }
     }
   }
-  const best = [...leaders.values()].sort((a,b) => b.rank - a.rank).slice(0, 3);
+  const small = !quick && !ref.raw && ref.height <= 48 && ref.width <= 450;
+  const shortlist = () => [...leaders.values()].sort((a,b) => b.rank - a.rank).slice(0, 3);
+  if (small && winner.fit.score < 0.994) tryFractionalSizes();
+  if (small && winner.fit.score < 0.99) {
+    for (const { spec } of shortlist()) tryGrid(spec, [2, 3], [0, 0.5]);
+  }
+  const best = shortlist();
   for (const { spec } of best) {
     if (quick || winner.fit.score >= 0.9988) break;
     for (const delta of [-1, 1, -0.5, 0.5]) trySize(spec, spec.fontSize + delta);
@@ -249,6 +371,39 @@ function solve(state, layer, ref, fonts, text, quick = false) {
     const accurate = naturalWeight(ref, winner, state.fontById.get(winner.spec.fontId), compare);
     if (accurate) consider(accurate);
   }
+  if (small && winner.fit.score < 0.994 && ref.height <= 36 && ref.width <= 350 &&
+      !style.hints?.isNumericOnly) tryResizedWord(winner.spec);
+  if (small && winner.fit.score < 0.965 && ref.height >= 10 && ref.height <= 29 &&
+      ref.width <= 210 && !style.hints?.isNumericOnly) trySmallLabel();
+  // A plausible source match can still narrow a row of tabular digits.
+  // Recheck regular weights at their natural advance before scaling.
+  if (small && ref.height <= 14 && layer.numericPeers && winner.fit.score < .97 &&
+      changesDigitWidths(winner.spec, text, layer.numericPeers, readContext(1, 1))) {
+    for (const { spec, rank } of [...leaders.values()]) {
+      if (rank < winner.rank - .15) continue;
+      const family = state.fontById.get(spec.fontId);
+      if (family.weightMin > 400 || family.weightMax < 400) continue;
+      tryGrid({ ...spec, fontWeight: 400, scaleX: 1, letterSpacing: 0 }, [2, 3], [0, .5]);
+    }
+  }
+  if (small && !style.hints?.hasCjk && !style.hints?.isNumericOnly && ref.width <= 240 &&
+      ref.height >= 12 && ref.height <= 28 && winner.fit.score > .90 && winner.fit.score < .98) {
+    const { spec, phase } = winner;
+    const family = state.fontById.get(spec.fontId);
+    if (family.isVariable) {
+      const center = Math.round(spec.fontWeight / 10) * 10;
+      for (const delta of [0, -10, 10, -20, 20, -30, 30, -40, 40]) {
+        const fontWeight = center + delta;
+        if (fontWeight < family.weightMin || fontWeight > family.weightMax) continue;
+        consider({ ...spec, fontWeight }, phase);
+      }
+    }
+  }
+  if (small && layer.support) {
+    const { support } = layer;
+    trySupportedFont(support, state.fontById.get(support.fontId), leaders.get(support.fontId),
+      winner, ref, metrics, tryGrid);
+  }
   if (!quick && winner.fit.score < 0.9988) {
     const base = winner.spec;
     for (const delta of [-0.01, 0.01, -0.005, 0.005, -0.02, 0.02]) {
@@ -256,6 +411,7 @@ function solve(state, layer, ref, fonts, text, quick = false) {
     }
     const shifted = winner.spec;
     for (const phase of [0.25, 0.5, 0.75]) consider(shifted, phase);
+    if (small && winner.fit.score < 0.99) tryGrid(winner.spec, [2, 3], [winner.phase]);
     if (!ref.raw && winner.fit.score > 0.92 && winner.fit.score < 0.998) {
       const { spec, phase } = winner;
       for (const edgeMix of [0.04, 0.08, 0.12]) consider({ ...spec, edgeMix }, phase);
@@ -281,8 +437,8 @@ function solve(state, layer, ref, fonts, text, quick = false) {
   const x = fit.x - box.x;
   const y = fit.y - box.y - box.h / 2;
   if (fit.score < 0.68 || Math.abs(x) > box.h * 0.6 || Math.abs(y) > box.h * 0.9) return null;
-  const { stack, sampleScale, edgeMix, ...params } = spec;
-  const estimate = canBlendJpeg(state, layer) ? jpegColor : fitColor;
+  const { stack, sampleScale, edgeMix, rowShift, ...params } = spec;
+  const estimate = useChroma(state, layer, ref.color) ? jpegColor : fitColor;
   let color = fit.score >= 0.92 ? estimate(ref.raw || ref, fit, style.color) : style.color;
   if (!ref.raw && color !== ref.color) {
     if (estimate === fitColor) {
@@ -294,15 +450,25 @@ function solve(state, layer, ref, fonts, text, quick = false) {
       if (painted) fit = { ...fit, probe: painted.probe };
     }
   }
+  const quality = canBlendJpeg(state, layer) ? state.jpegQuality : null;
+  if (quality && !ref.raw && estimate === fitColor && fit.score >= 0.92) {
+    color = refineChroma(ref, fit, color);
+  }
   const hints = { ...style.hints, rasterScore: fit.score, referenceSize: spec.fontSize };
+  hints.sourceCuts = !ref.raw && sourceCuts(ref, fit, spec, text);
   const sample = sampleProfile(spec);
   if (sample) hints.sampleFit = sample;
   else delete hints.sampleFit;
-  const correction = fitStrokes(ref.raw || ref, fit, spec, color, Boolean(state.jpegQuality));
+  const { bgColor, effectiveMode, bgStd } = layer.erase;
+  const gradient = effectiveMode === "gradient";
+  const smooth = effectiveMode === "solid" || (gradient && (!state.jpegQuality || bgStd < 6));
+  const correction = fitStrokes(ref.raw || ref, fit, spec, color, Boolean(quality));
   if (correction) hints.strokeFit = correction;
   else delete hints.strokeFit;
   return {
     ...params,
+    verify: smooth && !quick && !ref.raw && !spec.edgeMix
+      ? () => verifyStrokes(ref, fit, spec, hints, color, bgColor, quality, gradient) : null,
     color,
     inkOffsetX: x,
     baselineOffset: y,
@@ -318,50 +484,98 @@ function eligible({ originalText, style, erase, box, angleDeg }) {
     && box.w <= 1200 && box.h <= 200 && box.w * box.h <= 54000;
 }
 
-export async function calibrateLayers(state, source, layers, loadFont, signal, { checkTilt = false } = {}) {
+export async function matchReference(state, { sample, ref, fonts, quick, checkTilt }) {
+  const { originalText, style } = sample;
+  let calibration = solve(state, sample, ref, fonts, originalText, quick);
+  const narrow = style.hints?.numericProbe;
+  if (narrow && (!calibration || calibration.hints.rasterScore < 0.995)) {
+    const alt = solve(state, sample, ref, fonts, narrow, quick);
+    if (alt && (!calibration || alt.hints.rasterScore > calibration.hints.rasterScore)) {
+      calibration = alt;
+    }
+  }
+  // A short horizontal word with a descender can tilt its OCR quadrilateral.
+  // Only reconsider the initial detection, never a user rotation or rematch.
+  let straighten = false;
+  const score = calibration?.hints.rasterScore || 0;
+  if (checkTilt && !sample.isManual && ref.raw && Math.abs(sample.angleDeg) <= 9 && score < 0.96) {
+    const straight = solve(state, sample, ref.raw, fonts, narrow || originalText, quick);
+    if (straight && straight.hints.rasterScore > Math.max(0.74, score + 0.035)) {
+      calibration = straight;
+      straighten = true;
+    }
+  }
+  if (calibration) {
+    await calibration.verify?.();
+    delete calibration.verify;
+  }
+  return { calibration, straighten };
+}
+
+export async function calibrateLayers(state, source, layers, loadFont, signal, {
+  checkTilt = false, onProgress,
+} = {}) {
   const work = layers.filter(eligible);
   if (!work.length || !source) return;
   // Bound expensive searches on long pages. Smaller lines still get a compact
   // fit, including the original color and antialiased stroke profile.
   work.sort((a,b) => b.style.fontSize - a.style.fontSize);
+  const common = supportingFont(work);
+  const samples = [];
+  const jobs = fontJobs(signal);
+  const batch = work.slice(0, 512);
+  const pending = batch.entries();
+  let completed = 0;
+  onProgress?.(0, batch.length);
   let lastYield = performance.now();
-  for (const [index, layer] of work.slice(0, 512).entries()) {
-    if (signal.aborted) return;
+  async function calibrate(index, layer) {
     const { style, erase } = layer;
     const quick = index >= 64;
     const fonts = candidates(state, style).slice(0, quick ? 2 : undefined);
-    if (!fonts.length) continue;
+    const support = !quick && !style.hints?.hasCjk ? common : null;
+    const extra = support && state.fontById.get(support.fontId);
+    if (extra && !fonts.includes(extra)) fonts.push(extra);
+    if (!fonts.length) return;
     const [patch] = await Promise.all([
       waitForPatchImage(state, erase.patchDataUrl),
       ...fonts.filter((f) => f.source !== "system").map((f) => loadFont(f.id)),
     ]);
-    if (signal.aborted) return;
-    if (!patch || style !== layer.style || !state.layers.includes(layer)) continue;
-    const sample = erase.sourceRegion ? { ...layer, ...erase.sourceRegion } : layer;
+    if (signal.aborted || !patch || style !== layer.style || !state.layers.includes(layer)) return;
+    const sample = { ...layer, ...erase.sourceRegion, support,
+      numericPeers: quick ? null : columnNumbers(layer, layers) };
     const ref = readReference(source, patch, sample, style.color);
-    let calibration = ref && solve(state, sample, ref, fonts, layer.originalText, quick);
-    const narrow = style.hints?.numericProbe;
-    if (ref && narrow && (!calibration || calibration.hints.rasterScore < 0.995)) {
-      const alt = solve(state, sample, ref, fonts, narrow, quick);
-      if (alt && (!calibration || alt.hints.rasterScore > calibration.hints.rasterScore)) {
-        calibration = alt;
-      }
-    }
-    // A short horizontal word with a descender can tilt its OCR quadrilateral.
-    // Only reconsider the initial detection, never a user rotation or rematch.
-    const score = calibration?.hints.rasterScore || 0;
-    if (checkTilt && !layer.isManual && ref?.raw && Math.abs(sample.angleDeg) <= 9 && score < 0.96) {
-      const straight = solve(state, sample, ref.raw, fonts, narrow || layer.originalText, quick);
-      if (straight && straight.hints.rasterScore > Math.max(0.74, score + 0.035)) {
-        calibration = straight;
-        layer.angleDeg = 0;
-        if (erase.sourceRegion) erase.sourceRegion.angleDeg = 0;
-      }
+    // Small time labels are often below the full font-search budget.
+    // Their measured gaps are still available from the original pixels.
+    const digits = digitSource(sample, ref, quick);
+    const input = { sample, ref, fonts, quick, checkTilt };
+    let result = jobs && ref && await jobs.run(input);
+    // A worker reply already gave the browser a new task to handle input.
+    if (result) lastYield = performance.now();
+    if (signal.aborted) return;
+    if (!result && ref) result = await matchReference(state, input);
+    if (signal.aborted || style !== layer.style || !state.layers.includes(layer)) return;
+    const calibration = result?.calibration;
+    if (result?.straighten) {
+      layer.angleDeg = sample.angleDeg = 0;
+      if (erase.sourceRegion) erase.sourceRegion.angleDeg = 0;
     }
     chooseRaster(state, style, calibration);
-    if (performance.now() - lastYield > 18) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      lastYield = performance.now();
+    if (digits) samples[index] = [layer, digits];
+    const cuts = calibration?.hints.sourceCuts;
+    if (cuts) cuts.signature = cutSignature({ ...sample, style });
+  }
+  async function consume() {
+    for (const [index, layer] of pending) {
+      if (signal.aborted) return;
+      await calibrate(index, layer);
+      if (signal.aborted) return;
+      onProgress?.(++completed, batch.length);
+      if (performance.now() - lastYield > 18) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        lastYield = performance.now();
+      }
     }
   }
+  await Promise.all(Array.from({ length: jobs?.size || 1 }, consume));
+  if (!signal.aborted) rememberColumns(state, samples);
 }

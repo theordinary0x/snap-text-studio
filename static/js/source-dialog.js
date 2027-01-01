@@ -1,4 +1,4 @@
-import { getPrimarySelectedLayer } from "./state.js?v=dacc4072e32e";
+import { getPrimarySelectedLayer } from "./state.js?v=a598ad7aa698";
 
 // This crop is always taken from the original image, including after the
 // replacement layer has been moved elsewhere on the canvas.
