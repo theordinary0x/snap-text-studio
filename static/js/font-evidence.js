@@ -1,4 +1,4 @@
-import { fixedWeight } from "./state.js?v=a598ad7aa698";
+import { fixedWeight } from "./state.js?v=8acc14bd690a";
 
 // A condensed face can look like a scaled regular face on a single short
 // word. Distinct labels provide an extra candidate, never a ranking bonus.

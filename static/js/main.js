@@ -1,14 +1,14 @@
-import { request as fetch } from "./web/api.js?v=a598ad7aa698";
+import { request as fetch } from "./web/api.js?v=8acc14bd690a";
 /**
  * Application bootstrap, API integration, keyboard shortcuts, and editing workflows.
  */
 
-import "./feedback.js?v=a598ad7aa698";
-import { calibrateLayers } from "./calibration.js?v=a598ad7aa698";
-import { finishFontJobs } from "./font-jobs.js?v=a598ad7aa698";
-import { bindSourceDialog } from "./source-dialog.js?v=a598ad7aa698";
-import { bindDetailComparison } from "./detail-compare.js?v=a598ad7aa698";
-import { CanvasStageController, computeFitOriginalScaleX } from "./canvas.js?v=a598ad7aa698";
+import "./feedback.js?v=8acc14bd690a";
+import { calibrateLayers } from "./calibration.js?v=8acc14bd690a";
+import { finishFontJobs } from "./font-jobs.js?v=8acc14bd690a";
+import { bindSourceDialog } from "./source-dialog.js?v=8acc14bd690a";
+import { bindDetailComparison } from "./detail-compare.js?v=8acc14bd690a";
+import { CanvasStageController, computeFitOriginalScaleX } from "./canvas.js?v=8acc14bd690a";
 import {
   applyHistoryStep,
   charVisualWeight,
@@ -21,7 +21,7 @@ import {
   pushHistory,
   setFonts,
   sourceSegments,
-} from "./state.js?v=a598ad7aa698";
+} from "./state.js?v=8acc14bd690a";
 import {
   renderFontManagerList,
   renderFontPickerList,
@@ -37,7 +37,7 @@ import {
   syncToastHost,
   updateToolbar,
   updateViewStatus,
-} from "./ui.js?v=a598ad7aa698";
+} from "./ui.js?v=8acc14bd690a";
 
 const state = createInitialState();
 let stage;

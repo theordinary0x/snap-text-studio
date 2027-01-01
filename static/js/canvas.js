@@ -4,14 +4,14 @@
  * live preview matches export pixel-for-pixel without per-frame GPU readback stalls.
  */
 
-import { TouchView, ViewMotion, wheelFactor } from "./view-motion.js?v=a598ad7aa698";
-import { canBlendJpeg, jpegStamp } from "./jpeg-blend.js?v=a598ad7aa698";
-import { lineRaster, previewStyle, waitForLineRasters } from "./local-type.js?v=a598ad7aa698";
-import { applyStrokeProfile, sampleScale, strokeProfile } from "./stroke-fit.js?v=a598ad7aa698";
-import { paintSampled } from "./raster-fit.js?v=a598ad7aa698";
-import { changedSpan } from "./text-cuts.js?v=a598ad7aa698";
-import { digitPlan, paintDigits } from "./digit-samples.js?v=a598ad7aa698";
-import { ensurePatchImage, getCssFontStack, waitForPatchImage } from "./state.js?v=a598ad7aa698";
+import { TouchView, ViewMotion, wheelFactor } from "./view-motion.js?v=8acc14bd690a";
+import { canBlendJpeg, jpegStamp } from "./jpeg-blend.js?v=8acc14bd690a";
+import { lineRaster, previewStyle, waitForLineRasters } from "./local-type.js?v=8acc14bd690a";
+import { applyStrokeProfile, sampleScale, strokeProfile } from "./stroke-fit.js?v=8acc14bd690a";
+import { paintSampled } from "./raster-fit.js?v=8acc14bd690a";
+import { changedSpan } from "./text-cuts.js?v=8acc14bd690a";
+import { digitPlan, paintDigits } from "./digit-samples.js?v=8acc14bd690a";
+import { ensurePatchImage, getCssFontStack, waitForPatchImage } from "./state.js?v=8acc14bd690a";
 
 const HANDLE_SCREEN_RADIUS = 4;
 const ROTATE_HANDLE_OFFSET_PX = 24;

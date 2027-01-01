@@ -11,7 +11,7 @@ function release(error) {
 function run(pixels, single, signal) {
   signal?.throwIfAborted();
   if (!thread) {
-    thread = new Worker(new URL("./ocr-worker.js?v=a598ad7aa698", import.meta.url), {type:"module"});
+    thread = new Worker(new URL("./ocr-worker.js?v=8acc14bd690a", import.meta.url), {type:"module"});
     thread.onerror = event => release(new Error(event.message || "识别模块加载失败"));
     thread.onmessage = ({data}) => {
       const job = jobs.get(data.id);

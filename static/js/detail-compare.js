@@ -1,5 +1,5 @@
-import { renderDocument } from "./canvas.js?v=a598ad7aa698";
-import { getPrimarySelectedLayer } from "./state.js?v=a598ad7aa698";
+import { renderDocument } from "./canvas.js?v=8acc14bd690a";
+import { getPrimarySelectedLayer } from "./state.js?v=8acc14bd690a";
 
 // Both views use the same source rectangle, even when the new text is shorter.
 function region({ box, angleDeg }, state) {

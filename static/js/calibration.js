@@ -1,14 +1,14 @@
 /** Refine FreeType's shortlist with the rasterizer that will actually export the text. */
-import { fixedWeight, getCssFontStack, waitForPatchImage } from "./state.js?v=a598ad7aa698";
-import { fitColor, makeProbe, readContext, readReference, refineInk, refineRotation } from "./raster-fit.js?v=a598ad7aa698";
-import { changesDigitWidths, columnNumbers } from "./number-layout.js?v=a598ad7aa698";
-import { canBlendJpeg, jpegColor, refineChroma } from "./jpeg-blend.js?v=a598ad7aa698";
-import { chooseRaster } from "./local-type.js?v=a598ad7aa698";
-import { cutSignature, sourceCuts } from "./text-cuts.js?v=a598ad7aa698";
-import { fontJobs } from "./font-jobs.js?v=a598ad7aa698";
-import { supportingFont, trySupportedFont } from "./font-evidence.js?v=a598ad7aa698";
-import { digitSource, rememberColumns } from "./digit-samples.js?v=a598ad7aa698";
-import { fitStrokes, matchesToneCurve, sampleProfile, verifyStrokes } from "./stroke-fit.js?v=a598ad7aa698";
+import { fixedWeight, getCssFontStack, waitForPatchImage } from "./state.js?v=8acc14bd690a";
+import { fitColor, makeProbe, readContext, readReference, refineInk, refineRotation } from "./raster-fit.js?v=8acc14bd690a";
+import { changesDigitWidths, columnNumbers } from "./number-layout.js?v=8acc14bd690a";
+import { canBlendJpeg, jpegColor, refineChroma } from "./jpeg-blend.js?v=8acc14bd690a";
+import { chooseRaster } from "./local-type.js?v=8acc14bd690a";
+import { cutSignature, sourceCuts } from "./text-cuts.js?v=8acc14bd690a";
+import { fontJobs } from "./font-jobs.js?v=8acc14bd690a";
+import { supportingFont, trySupportedFont } from "./font-evidence.js?v=8acc14bd690a";
+import { digitSource, rememberColumns } from "./digit-samples.js?v=8acc14bd690a";
+import { fitStrokes, matchesToneCurve, sampleProfile, verifyStrokes } from "./stroke-fit.js?v=8acc14bd690a";
 
 function candidates(state, style) {
   const small = style.fontSize <= 25;

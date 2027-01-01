@@ -1,7 +1,7 @@
 // Where a missing font has proportional figures, two strings can fit the
 // same substitute very differently. Keep only measured glyph coordinates
 // from clean numeric columns, outside the document and its undo history.
-import { cutSignature, typingAtSource } from "./text-cuts.js?v=a598ad7aa698";
+import { cutSignature, typingAtSource } from "./text-cuts.js?v=8acc14bd690a";
 
 const columns = new WeakMap();
 const channels = s => [1, 3, 5].map(i => parseInt(s.slice(i, i+2), 16));

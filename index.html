@@ -6,10 +6,33 @@
   <meta name="color-scheme" content="dark">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f4f4f5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2.5' y='2.5' width='19' height='19' rx='5' fill='%23121216'/%3E%3Cpath d='M7 8h10M12 8v9M9.5 17h5'/%3E%3C/svg%3E">
   <title>Snap Text Studio — 截图改字工坊</title>
-  <link rel="stylesheet" href="./static/css/app.css?v=a598ad7aa698">
-  <link rel="stylesheet" href="./static/css/workspace.css?v=a598ad7aa698">
+  <!-- Keep the launch instructions usable even when /static/ is unavailable. -->
+  <style>
+    :where(.app-shell) { display: none; }
+    .launch-help {
+      max-width: 26rem; margin: 12vh auto; padding: clamp(20px, 5vw, 36px);
+      color: #c5c7ce; background: linear-gradient(155deg, #1b2029, #101013 70%);
+      border: 1px solid #ffffff20; border-radius: 18px;
+      font: 15px/1.75 system-ui, sans-serif;
+    }
+    .launch-help h2 { margin: 0; color: #f5f6fa; font-size: 22px; }
+    .launch-help code { color: #bce2ff; font-size: 1em; }
+    .launch-help a {
+      display: inline-block; padding: 9px 18px; border-radius: 9px;
+      background: #bce2ff; color: #0c1823; font-weight: 600; text-decoration: none;
+    }
+    .launch-help a:hover { background: #dcf0ff; }
+  </style>
+  <link rel="stylesheet" href="./static/css/app.css?v=8acc14bd690a">
+  <link rel="stylesheet" href="./static/css/workspace.css?v=8acc14bd690a">
 </head>
 <body>
+  <section class="launch-help">
+    <h2>如何打开 Snap Text</h2>
+    <p>本地版需要从项目文件夹里的 <code>start.bat</code> 启动。双击它，浏览器会自动打开编辑器。</p>
+    <p>如果你已通过网址打开，请刷新页面重试。</p>
+    <a href="https://theordinary0x.github.io/snap-text-studio/" rel="noreferrer">打开网页版</a>
+  </section>
   <div class="app-shell">
     <header class="topbar">
       <div class="brand">
@@ -850,6 +873,6 @@
   <div id="toast-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
   <div id="toast-region" class="toast-region" popover="manual" role="region" aria-label="通知"></div>
 
-  <script type="module" src="./static/js/main.js?v=a598ad7aa698"></script>
+  <script type="module" src="./static/js/main.js?v=8acc14bd690a"></script>
 </body>
 </html>

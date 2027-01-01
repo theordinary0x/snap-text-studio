@@ -3,8 +3,8 @@
  * Always constructs elements safely with textContent (no unescaped HTML injection).
  */
 
-import { canRedo, canUndo, fixedWeight, getCssFontStack, getPrimarySelectedLayer } from "./state.js?v=a598ad7aa698";
-import { canBlendJpeg } from "./jpeg-blend.js?v=a598ad7aa698";
+import { canRedo, canUndo, fixedWeight, getCssFontStack, getPrimarySelectedLayer } from "./state.js?v=8acc14bd690a";
+import { canBlendJpeg } from "./jpeg-blend.js?v=8acc14bd690a";
 
 export function syncSliderTrack(input) {
   if (!input || input.type !== "range") return;

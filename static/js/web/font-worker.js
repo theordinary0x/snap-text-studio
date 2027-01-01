@@ -1,5 +1,5 @@
-import { matchReference } from "../calibration.js?v=a598ad7aa698";
-import { probeFonts } from "./fonts.js?v=a598ad7aa698";
+import { matchReference } from "../calibration.js?v=8acc14bd690a";
+import { probeFonts } from "./fonts.js?v=8acc14bd690a";
 
 let state, ready;
 

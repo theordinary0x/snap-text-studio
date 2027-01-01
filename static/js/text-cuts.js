@@ -1,6 +1,6 @@
 // Repainting an entire line for a single digit change replaces the original
 // compression and antialiasing of every other digit. Keep only verified cuts.
-import { getCssFontStack } from "./state.js?v=a598ad7aa698";
+import { getCssFontStack } from "./state.js?v=8acc14bd690a";
 
 const digits = /^[0-9:.,/%+-]+$/;
 const han = /^[\u3400-\u9fff]+$/;

@@ -1,5 +1,5 @@
 /** Learn residual contrast from the original glyphs, including JPEG sampling. */
-import { mixEdges, projectInk, readContext } from "./raster-fit.js?v=a598ad7aa698";
+import { mixEdges, projectInk, readContext } from "./raster-fit.js?v=8acc14bd690a";
 
 const channels = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
 const block = n => 16 * Math.ceil((n + 45) / 16);

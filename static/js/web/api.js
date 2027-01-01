@@ -1,10 +1,10 @@
-import { repair } from "./repair.js?v=a598ad7aa698";
-import { detect, readLine, refineSmallText } from "./ocr.js?v=a598ad7aa698";
-import { readJpegQuality } from "./jpeg-quality.js?v=a598ad7aa698";
-import { families, fontRequest, prepareSeed, seedStyle } from "./fonts.js?v=a598ad7aa698";
-import { prepareFonts, workerFaces } from "./bundled.js?v=a598ad7aa698";
-import { startFontJobs } from "../font-jobs.js?v=a598ad7aa698";
-import { refineRegions } from "./regions.js?v=a598ad7aa698";
+import { repair } from "./repair.js?v=8acc14bd690a";
+import { detect, readLine, refineSmallText } from "./ocr.js?v=8acc14bd690a";
+import { readJpegQuality } from "./jpeg-quality.js?v=8acc14bd690a";
+import { families, fontRequest, prepareSeed, seedStyle } from "./fonts.js?v=8acc14bd690a";
+import { prepareFonts, workerFaces } from "./bundled.js?v=8acc14bd690a";
+import { startFontJobs } from "../font-jobs.js?v=8acc14bd690a";
+import { refineRegions } from "./regions.js?v=8acc14bd690a";
 
 // Each tab owns its pixels. Requests are scoped to main.js and never forwarded.
 let session;
@@ -70,7 +70,7 @@ async function analyze(params, {body, signal}) {
     }
     await prepareFonts();
     const rows = refineRegions(ctx, found, params.get("split_mixed") !== "false");
-    const jobs = startFontJobs(signal, new URL("./font-worker.js?v=a598ad7aa698", import.meta.url),
+    const jobs = startFontJobs(signal, new URL("./font-worker.js?v=8acc14bd690a", import.meta.url),
       { fonts: families(), faces: workerFaces(), jpegQuality }, rows.length);
     const pending = [];
     let remaining = 36;

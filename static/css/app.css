@@ -185,6 +185,8 @@ textarea {
 }
 
 /* App Shell */
+.launch-help { display: none; }
+
 .app-shell {
   display: grid;
   grid-template-rows: auto 1fr;

@@ -1,6 +1,6 @@
 /** Estimate edge rendering on the original glyphs, then reuse it on replacement text. */
-import { mixEdges, projectInk } from "./raster-fit.js?v=a598ad7aa698";
-import { adjustEdges, matchEdges } from "./edge-fit.js?v=a598ad7aa698";
+import { mixEdges, projectInk } from "./raster-fit.js?v=8acc14bd690a";
+import { adjustEdges, matchEdges } from "./edge-fit.js?v=8acc14bd690a";
 
 // A font's discrete faces do not cover every intermediate stem width. Move its
 // existing boundary by a fraction of a pixel without fading stroke interiors.
